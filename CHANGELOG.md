@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.5.0] — 2026-12-08
+
+### Added
+
+- Dashboard ranked lists now use pagination, showing every entry with its original details and a consistent bar scale across pages.
+- The Portfolio countries and regions list shows every territory with recorded proceeds or first-time downloads in the selected range. The `portfolio.countries` response includes all matching territories and sorts ties by country code.
+
 ## [v1.4.1] — 2026-12-08
 
 ### Fixed
@@ -93,7 +100,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Deployment assets: multi-arch container image on GHCR, Docker Compose with Caddy, systemd unit, nginx example, release archives for linux and darwin (amd64, arm64).
 - Documentation in `docs/`, `AGENTS.md` for AI coding agents, English and Chinese READMEs.
 
-[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.5.0...HEAD
+[v1.5.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.1...v1.5.0
 [v1.4.1]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.0...v1.4.1
 [v1.4.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.3.0...v1.4.0
 [v1.3.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.2.0...v1.3.0
