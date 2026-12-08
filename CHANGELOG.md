@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.4.1] — 2026-12-08
+
 ### Fixed
 
 - Portfolio month-to-date sparklines use the latest report month, while `portfolio.daily` continues to return a 30-day series.
@@ -91,7 +93,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Deployment assets: multi-arch container image on GHCR, Docker Compose with Caddy, systemd unit, nginx example, release archives for linux and darwin (amd64, arm64).
 - Documentation in `docs/`, `AGENTS.md` for AI coding agents, English and Chinese READMEs.
 
-[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.1...HEAD
+[v1.4.1]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.0...v1.4.1
 [v1.4.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.3.0...v1.4.0
 [v1.3.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.2.0...v1.3.0
 [v1.2.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.1.2...v1.2.0
