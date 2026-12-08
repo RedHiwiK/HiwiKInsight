@@ -13,6 +13,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Dashboard ranked lists now use pagination, showing every entry with its original details and a consistent bar scale across pages.
 - The Portfolio countries and regions list shows every territory with recorded proceeds or first-time downloads in the selected range. The `portfolio.countries` response includes all matching territories and sorts ties by country code.
 
+### Fixed
+
+- Country and region names in Portfolio and Acquisition now follow the selected language for standard App Store territory codes. Unknown codes remain visible as reported.
+
 ## [v1.4.1] — 2026-12-08
 
 ### Fixed
