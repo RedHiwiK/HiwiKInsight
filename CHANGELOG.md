@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Portfolio month-to-date sparklines use the latest report month, while `portfolio.daily` continues to return a 30-day series.
+- Portfolio monthly totals use daily reports when every day is synced and proceeds are fully converted. They fall back to a monthly report when available for incomplete months.
+- The Portfolio live sales card labels gross sales before App Store fees.
+
 ## [v1.4.0] — 2026-11-12
 
 ### Added
