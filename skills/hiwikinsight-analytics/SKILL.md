@@ -34,9 +34,9 @@ If a command fails with HTTP 401 or "cannot reach", tell the user how to set the
 ## Conventions and discipline
 
 - **Time zone**: the `day` columns and `local_*()` functions use the reporting time zone stated in describe. `ts` columns are epoch milliseconds; use `local_datetime(ts)` to display them.
-- **Environment**: default to `env = 'production'`. `sandbox` (TestFlight) and `xcode` (development) are excluded unless the user asks.
+- **Environment**: default to `env = 'production'`. Exclude `sandbox` (test traffic, including unreleased builds), `xcode` (development) and `unknown` (insufficient evidence) unless the user asks. A StoreKit error alone cannot identify a distribution channel.
 - **Users** are anonymous `install_id`s. Reinstalling the app produces a new id, so "users" means installs.
-- **Truly new user** = first seen on the same day as the App Store first download (`v_user_summary.is_new = 1`). Existing users who upgrade into a tracked version also emit install events but are not new; never count them as acquisition.
+- **Truly new user** means the first seen and acquisition days match (`v_user_summary.is_new = 1`). Production uses the first production activity. Without a download date or prior usage signal, acquisition defaults to first seen and can change after a verified backfill.
 - **Paying vs. Pro**: `is_paid = 1` means a paid sale attributed to the install through `appAccountToken` (use it for paywall attribution); `is_pro = 1` means a current member as last reported by the app, including members who bought before tracking began. Say which one you mean.
 - Data starts when tracking was added to each app; describe shows the volume per app. Do not estimate periods with no data.
 - **Small samples**: always give absolute counts next to ratios and do not draw conclusions from single-digit samples.

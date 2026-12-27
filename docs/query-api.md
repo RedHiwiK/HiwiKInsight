@@ -99,7 +99,7 @@ Query parameters:
 | Parameter | Default | Meaning |
 |---|---|---|
 | `app` | first configured app | App key |
-| `env` | `production` | `production`, `sandbox` or `xcode` |
+| `env` | `production` | `production`, `sandbox`, `xcode` or `unknown` |
 | `from` | `to` minus 29 days | First day, `YYYY-MM-DD`, reporting time zone, inclusive |
 | `to` | today | Last day, inclusive |
 | `limit` | metric-specific | Used by `users` |
@@ -115,7 +115,7 @@ curl -s -H "Authorization: Bearer demo-token" \
 ```json
 {
   "metric": "active_users",
-  "definition": "Daily DAU (distinct install_ids with any event that day), WAU (trailing 7 days including the day), MAU (trailing 30 days), stickiness DAU/MAU, and the number of truly new users that day (first download day = first seen day)",
+  "definition": "Daily DAU (distinct install_ids with any event that day), WAU (trailing 7 days including the day), MAU (trailing 30 days), stickiness DAU/MAU, and the number of truly new users that day (acquisition day = first seen day, using first production activity for production)",
   "app": "pawprint",
   "env": "production",
   "from": "2026-10-01",

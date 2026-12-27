@@ -17,7 +17,7 @@ If no users are configured, the server logs a warning and the sign-in page canno
 Most pages share a header with:
 
 - **App**: one of the configured apps.
-- **Environment**: `production` (default), `sandbox` (TestFlight) or `xcode`. Non-production data is flagged as test data.
+- **Environment**: `production` (default), `sandbox` (test traffic, including unreleased builds) or `xcode`. Non-production data is flagged as test data.
 - **Date range**: presets or custom dates, in the reporting time zone.
 
 ## Pages
