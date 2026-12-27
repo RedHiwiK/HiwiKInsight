@@ -180,14 +180,6 @@ func (s *Server) Start() {
 	if *cfg.Alerts.Enabled {
 		go s.alerter.Loop()
 	}
-	// TestFlight data from development devices that fell back to production is moved to sandbox (idempotent)
-	for _, a := range cfg.Apps {
-		if n, err := s.Store.ReclassifyMixedInstalls(a.Key); err != nil {
-			slog.Error("reclassify mixed installs", "app", a.Key, "error", err)
-		} else if n > 0 {
-			slog.Info("reclassified dev-device events to sandbox", "app", a.Key, "events", n)
-		}
-	}
 	s.rates.Snapshot(DisplayCurrencies...) // warm the exchange-rate cache
 	if !s.ascCfg.Enabled() {
 		slog.Info("app_store_connect not configured, sales and analytics report sync disabled")
@@ -199,9 +191,9 @@ func (s *Server) Start() {
 		return
 	}
 	go asc.NewSyncer(c, s.Store, s.rates).Loop()
-	// Released builds: production events from builds never released on the App Store are TestFlight data
+	// Release history is evidence for incoming batches only.
 	releases := asc.NewReleases()
-	go releases.Loop(c, s.Store, s.appByKey)
+	go releases.Loop(c, s.appByKey)
 	s.ingest.Released = func(app, version, build string) (bool, bool) {
 		return releases.Released(s.appByKey[app], version, build)
 	}

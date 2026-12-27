@@ -15,7 +15,7 @@ import (
 
 func init() {
 	defs = append(defs,
-		Def{"today", "Today so far across all apps (production, reporting time zone), each compared with yesterday up to the same time of day: per app and in total, active users (distinct install_ids with any event; the total sums apps), truly new users (first download day = first seen day), sessions (session.started), paywall viewers (distinct users with paywall.shown), error events, and real-time gross from App Store notifications (price in the base currency before commission, refunds subtracted) with sales (price > 0), free-trial starts and refunds; plus active users per hour today and over all of yesterday, and today's App Store notifications", today},
+		Def{"today", "Today so far across all apps (production, reporting time zone), each compared with yesterday up to the same time of day: per app and in total, active users (distinct install_ids with any event; the total sums apps), truly new users (acquisition day = first seen day, using first production activity for production), sessions (session.started), paywall viewers (distinct users with paywall.shown), error events, and real-time gross from App Store notifications (price in the base currency before commission, refunds subtracted) with sales (price > 0), free-trial starts and refunds; plus active users per hour today and over all of yesterday, and today's App Store notifications", today},
 	)
 }
 

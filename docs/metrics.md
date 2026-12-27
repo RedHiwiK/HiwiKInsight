@@ -7,13 +7,13 @@ HiwiKInsight ships 15 built-in metrics with fixed definitions (`internal/metrics
 | Parameter | Default | Meaning |
 |---|---|---|
 | `app` | first configured app | App key |
-| `env` | `production` | `production`, `sandbox` or `xcode` |
+| `env` | `production` | `production`, `sandbox`, `xcode` or `unknown` |
 | `from`, `to` | last 30 days ending today | Inclusive days (`YYYY-MM-DD`) in the reporting time zone; at most 400 days apart |
 
 - **Day**: a calendar day in the configured `timezone`.
 - **User**: an anonymous `install_id`. A reinstall is a new user.
 - **Active**: had any event that day (a row in `daily_active`).
-- **Truly new user**: an install whose first-seen day equals its first App Store download day (`installs.acquired_at`, from `AppTransaction`). People who installed before the app shipped the SDK are not new.
+- **Truly new user**: an install whose first-seen day equals its acquisition day. In production, the first production event starts this timeline. Without an original download date or prior usage signal, acquisition defaults to first seen until a later verified download date arrives.
 - **Money**: in the base currency. Revenue from App Store notifications is the customer price converted at the day's rate (before Apple's commission); `portfolio` uses App Store Connect proceeds (after commission and taxes). A transaction with price 0 is not a sale; it is a free-trial start only when it starts a subscription (`SUBSCRIBED`) without an offer code.
 - Percentages have one decimal; `null` means no data or not yet observable.
 
@@ -47,7 +47,7 @@ GET /v1/query/metric/<name>?app=pawprint&env=production&from=2026-09-01&to=2026-
 
 ## active_users
 
-> Daily DAU (distinct install_ids with any event that day), WAU (trailing 7 days including the day), MAU (trailing 30 days), stickiness DAU/MAU, and the number of truly new users that day (first download day = first seen day)
+> Daily DAU (distinct install_ids with any event that day), WAU (trailing 7 days including the day), MAU (trailing 30 days), stickiness DAU/MAU, and the number of truly new users that day (acquisition day = first seen day, using first production activity for production)
 
 Extra parameters: none.
 
@@ -234,7 +234,7 @@ Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses 
 
 ## today
 
-> Today so far across all apps (production, reporting time zone), each compared with yesterday up to the same time of day: per app and in total, active users (distinct install_ids with any event; the total sums apps), truly new users (first download day = first seen day), sessions (session.started), paywall viewers (distinct users with paywall.shown), error events, and real-time gross from App Store notifications (price in the base currency before commission, refunds subtracted) with sales (price > 0), free-trial starts and refunds; plus active users per hour today and over all of yesterday, and today's App Store notifications
+> Today so far across all apps (production, reporting time zone), each compared with yesterday up to the same time of day: per app and in total, active users (distinct install_ids with any event; the total sums apps), truly new users (acquisition day = first seen day, using first production activity for production), sessions (session.started), paywall viewers (distinct users with paywall.shown), error events, and real-time gross from App Store notifications (price in the base currency before commission, refunds subtracted) with sales (price > 0), free-trial starts and refunds; plus active users per hour today and over all of yesterday, and today's App Store notifications
 
 Covers every configured app plus any bundle with notifications in either window; `app`, `env`, `from` and `to` do not filter it. Uses only real-time sources (SDK events and App Store notifications), since App Store Connect reports lag about two days.
 

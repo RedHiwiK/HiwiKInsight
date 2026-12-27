@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.5.1] — 2026-12-27
+
+### Fixed
+
+- Use complete, fresh iOS release history to identify test traffic before the first App Store release. Missing records, failed requests and expired data suspend negative matches. Verified SDK reports can arrive ahead of the release list.
+- Keep production acquisition and activity separate from test sessions, including delayed session endings. A later release of the same build leaves earlier events in their original environment.
+- Remove automatic historical reclassification at startup and during App Store Connect refreshes. Existing schema 1 clients remain supported.
+
+### Upgrade
+
+Back up the database before upgrading. Migration 14 rebuilds the `v_user_summary` view to scope activity and purchase information to the installation's environment. It leaves stored analytics rows unchanged. Query unresolved SDK events with `insight metric active_users --env unknown`.
+
 ## [v1.5.0] — 2026-12-08
 
 ### Added

@@ -119,7 +119,7 @@ var mcpTools = []mcpTool{
 		InputSchema: objectSchema(map[string]any{
 			"name": strProp("Metric name, e.g. retention or active_users."),
 			"app":  strProp("App key from list_apps. Omit to use the server's default app."),
-			"env":  strProp("Environment, e.g. production (default), sandbox, xcode."),
+			"env":  strProp("Environment: production (default), sandbox, xcode or unknown."),
 			"from": strProp("Start date YYYY-MM-DD in the reporting time zone (inclusive)."),
 			"to":   strProp("End date YYYY-MM-DD in the reporting time zone (inclusive)."),
 			"args": map[string]any{

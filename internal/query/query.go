@@ -411,8 +411,8 @@ Self-hosted anonymous app analytics plus App Store transactions, stored in SQLit
 
 - **Time zone**: %[1]s. Every day column in tables and views is a calendar date (YYYY-MM-DD) in this zone. ts / *_at columns are millisecond Unix timestamps; convert them with local_date(ts) or local_datetime(ts), and use local_today() for today
 - **Users**: anonymous install_id (one install on one device; reinstalling creates a new id). No personal data or IP addresses are stored
-- **Environment env**: production (App Store users; the default and usually the only one to look at) / sandbox (TestFlight) / xcode (development builds)
-- **Truly new user**: an install whose first-seen day equals its first App Store download day (acquired_at comes from AppTransaction). People who installed the app before it shipped the SDK are first seen later than their download day and are not new users
+- **Environment env**: production (App Store, default) / sandbox (test traffic including unreleased builds) / xcode (development builds) / unknown (insufficient channel evidence)
+- **Truly new user**: first_seen and acquired_at fall on the same reporting day. Without a download date or prior_usage, acquired_at defaults to first_seen. A later verified app.acquired can correct it. Production uses the first production activity for a mixed install
 - **Active**: had any event that day
 - **Session**: returning after more than 5 minutes in the background starts a new session; session.ended is sent on the next launch
 - **Parameters**: events.params is a JSON string; read values with json_extract(params, '$.key'). Count-like parameters are bucketed strings (0 / 1 / 2-5 / 6-20 / 21-100 / 100+)

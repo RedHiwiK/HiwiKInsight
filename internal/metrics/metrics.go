@@ -18,7 +18,7 @@ import (
 type Params struct {
 	App    string // app key, e.g. pawprint
 	Bundle string // matching bundle ID, used by revenue metrics
-	Env    string // production / sandbox / xcode
+	Env    string // production / sandbox / xcode / unknown
 	From   string // first day (inclusive)
 	To     string // last day (inclusive)
 	Today  string // used to decide which retention cells are not yet observable
@@ -50,7 +50,7 @@ type Def struct {
 }
 
 var defs = []Def{
-	{"active_users", "Daily DAU (distinct install_ids with any event that day), WAU (trailing 7 days including the day), MAU (trailing 30 days), stickiness DAU/MAU, and the number of truly new users that day (first download day = first seen day)", activeUsers},
+	{"active_users", "Daily DAU (distinct install_ids with any event that day), WAU (trailing 7 days including the day), MAU (trailing 30 days), stickiness DAU/MAU, and the number of truly new users that day (acquisition day = first seen day, using first production activity for production)", activeUsers},
 	{"activity_days", "As of the `to` day: distribution of how many days each user was active in the last 7 days (L7) and last 28 days (L28); answers \"do users come back every day?\"", activityDays},
 	{"retention", "Retention of truly new users grouped by first seen day (by the Monday of the first seen week when cohort=week): Dn = share active on exactly day n after the first seen day; within_7d / within_30d = share that came back at least once within n days; cells not yet observable are empty", retention},
 	{"returning", "Daily active users split into new / returning (not first seen that day) / resurrected (inactive for >= 7 consecutive days before); plus, as of `to`, churned (last active >= 14 days ago) and at-risk (7-13 days) user counts", returning},
@@ -139,7 +139,7 @@ func activeByDay(users map[string][]string) map[string]map[string]bool {
 	return out
 }
 
-// newUsers returns truly new users (first download day = first seen day) as install_id → first seen day.
+// newUsers returns truly new users (acquisition day = first seen day, using first production activity for production) as install_id → first seen day.
 func newUsers(ctx context.Context, db *sql.DB, p Params, from, to string) (map[string]string, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT install_id, local_date(first_seen) AS d FROM installs
