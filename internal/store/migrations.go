@@ -555,6 +555,58 @@ SELECT
 	) AS is_pro
 FROM installs i LEFT JOIN device_models m ON m.identifier = i.device;
 `,
+	// v15: keep each lookup scoped to one installation. CROSS JOIN starts with its
+	// purchase attempts before evaluating attribution. The nonempty token predicates
+	// match the partial index and are already required by v_attribution.
+	`
+CREATE INDEX idx_events_snapshot_install ON events (app, install_id, env, ts) WHERE name = 'user.snapshot';
+
+DROP VIEW v_user_summary;
+CREATE VIEW v_user_summary AS
+SELECT
+	i.app, i.env, i.install_id,
+	local_date(i.first_seen)  AS first_seen_day,
+	local_date(i.acquired_at) AS acquired_day,
+	local_date(i.first_seen) = local_date(i.acquired_at) AS is_new,
+	local_date(i.last_seen)   AS last_seen_day,
+	i.first_version, i.last_version,
+	i.device, COALESCE(m.name, i.device) AS device_name,
+	i.os_version, i.region, i.storefront, i.language,
+	(SELECT COUNT(*) FROM daily_active d INDEXED BY idx_daily_active_install WHERE d.app = i.app AND d.install_id = i.install_id AND d.env = i.env) AS active_days,
+	(SELECT COALESCE(SUM(sessions), 0) FROM daily_active d INDEXED BY idx_daily_active_install WHERE d.app = i.app AND d.install_id = i.install_id AND d.env = i.env) AS sessions,
+	(SELECT COALESCE(SUM(duration_s), 0) FROM daily_active d INDEXED BY idx_daily_active_install WHERE d.app = i.app AND d.install_id = i.install_id AND d.env = i.env) AS duration_s,
+	EXISTS (
+		SELECT 1 FROM purchase_attempts p
+		CROSS JOIN appstore_events a ON a.app_account_token = p.token AND a.app_account_token != ''
+		JOIN v_attribution v ON v.notification_uuid = a.notification_uuid AND v.attempt_id = p.id
+		WHERE p.app = i.app AND p.install_id = i.install_id AND p.env = i.env AND lower(a.environment) = i.env AND a.revenue_sign = 1 AND a.price_milli > 0
+	) AS is_paid,
+	(
+		COALESCE((
+			SELECT json_extract(e.params, '$.is_pro') IN ('true', '1') FROM events e INDEXED BY idx_events_snapshot_install
+			WHERE e.app = i.app AND e.install_id = i.install_id AND e.env = i.env AND e.name = 'user.snapshot'
+			ORDER BY e.ts DESC LIMIT 1
+		), 0)
+		OR EXISTS (
+			SELECT 1 FROM purchase_attempts p
+			CROSS JOIN appstore_events a ON a.app_account_token = p.token AND a.app_account_token != ''
+			JOIN v_attribution v ON v.notification_uuid = a.notification_uuid AND v.attempt_id = p.id
+			WHERE p.app = i.app AND p.install_id = i.install_id AND p.env = i.env AND lower(a.environment) = i.env AND a.revenue_sign = 1
+				AND a.signed_at > COALESCE((
+					SELECT e.ts FROM events e INDEXED BY idx_events_snapshot_install
+					WHERE e.app = i.app AND e.install_id = i.install_id AND e.env = i.env AND e.name = 'user.snapshot'
+					ORDER BY e.ts DESC LIMIT 1
+				), 0)
+				AND NOT EXISTS (
+					SELECT 1 FROM appstore_events x
+					JOIN v_attribution xv ON xv.notification_uuid = x.notification_uuid AND xv.attempt_id = p.id
+					WHERE x.app_account_token = p.token AND x.app_account_token != '' AND x.environment = a.environment AND x.signed_at > a.signed_at
+						AND (x.revenue_sign = -1 OR x.notification_type IN ('EXPIRED', 'GRACE_PERIOD_EXPIRED', 'REVOKE'))
+				)
+		)
+	) AS is_pro
+FROM installs i LEFT JOIN device_models m ON m.identifier = i.device;
+`,
 }
 
 func migrate(db *sql.DB) error {
