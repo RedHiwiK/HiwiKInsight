@@ -17,7 +17,7 @@ listen: ":8080"
 # How users and the SDK reach this server; used in docs, emails and links.
 public_url: https://insight.example.com
 
-# Holds the SQLite database (hiwikinsight.db) and the dashboard session secret.
+# Holds the SQLite database (hiwikinsight.db), dashboard session secret and account preferences.
 # Default: $HIWIKINSIGHT_DATA_DIR (set to /data in the container image), otherwise
 # ./data next to this file. Set it explicitly for binary installs, e.g.:
 # data_dir: /var/lib/hiwikinsight
@@ -48,6 +48,8 @@ apps:
     bundle_id: com.example.pawprint
     # Display name; defaults to key.
     name: Pawprint
+    # Optional display name for all dashboard languages. Emails and reports still use name.
+    # dashboard_name: Pawprint Journal
     # Dashboard palette slot: purple, teal, orange, pink, blue, violet, green or gold.
     # Apps without a color take the remaining slots in config order.
     color: orange
@@ -93,6 +95,8 @@ apps:
 dashboard:
   # Serve the web dashboard under /dashboard.
   enabled: true
+  # Pin app keys in this order until a dashboard user saves a personal order.
+  # pinned_apps: [ledgerly, pawprint]
   # Who can sign in. Create a hash with: hiwikinsight hash-password
   users:
     - username: admin

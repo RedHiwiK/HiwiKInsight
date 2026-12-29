@@ -1,6 +1,6 @@
 # Metrics
 
-HiwiKInsight ships 15 built-in metrics with fixed definitions (`internal/metrics`). The same code serves the dashboard, the [query API](query-api.md), the [CLI](cli.md), MCP and the email reports, so a number means the same thing everywhere. The definition text below is exactly what the API returns in `definition` and what `describe` lists.
+HiwiKInsight defines its built-in metrics in `internal/metrics`. The same code serves the dashboard, the [query API](query-api.md), the [CLI](cli.md), MCP and the email reports, so a number means the same thing everywhere. The definition text below is exactly what the API returns in `definition` and what `describe` lists.
 
 ## Common parameters and conventions
 
@@ -41,6 +41,8 @@ GET /v1/query/metric/<name>?app=pawprint&env=production&from=2026-09-01&to=2026-
 | [`errors`](#errors) | Errors by id |
 | [`portfolio`](#portfolio) | Proceeds and downloads across all apps (App Store Connect) |
 | [`today`](#today) | Today so far across all apps vs. yesterday at the same time (real time) |
+| [`global_activity`](#global_activity) | Per-app totals, daily and cumulative activity over a selected date range vs. the preceding period |
+| [`global_week`](#global_week) | Seven days through now vs. the preceding seven days, with daily and cumulative activity by app |
 | [`store_funnel`](#store_funnel) | App Store impressions to page views to downloads |
 
 ---
@@ -234,7 +236,7 @@ Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses 
 
 ## today
 
-> Today so far across all apps (production, reporting time zone), each compared with yesterday up to the same time of day: per app and in total, active users (distinct install_ids with any event; the total sums apps), truly new users (acquisition day = first seen day, using first production activity for production), sessions (session.started), paywall viewers (distinct users with paywall.shown), error events, and real-time gross from App Store notifications (price in the base currency before commission, refunds subtracted) with sales (price > 0), free-trial starts and refunds; plus active users per hour today and over all of yesterday, and today's App Store notifications
+> Production activity across all apps in the reporting time zone. Totals compare today so far with yesterday up to the same time for active users (distinct install_ids with any event, summed across apps), truly new users (acquisition day matches first production activity), sessions (session.started), distinct paywall viewers (paywall.shown), error events, gross (App Store prices before commission less refunds, in the base currency), paid sales (price > 0), free-trial starts and refunds. Per-app comparisons cover active users, new users, sessions, gross and paid sales. Hourly counts include distinct users within each hour and since local midnight through that hour, for today up to now and all of yesterday. Also includes today's App Store notifications.
 
 Covers every configured app plus any bundle with notifications in either window; `app`, `env`, `from` and `to` do not filter it. Uses only real-time sources (SDK events and App Store notifications), since App Store Connect reports lag about two days.
 
@@ -242,9 +244,35 @@ Covers every configured app plus any bundle with notifications in either window;
 |---|---|
 | `period` | `day`, `yesterday`, `now_local` (HH:MM), `hour` |
 | `kpis` | `key`, `current` (today so far), `previous` (yesterday up to the same time); keys: `gross`, `sales`, `trials`, `refunds`, `active_users`, `new_users`, `sessions`, `paywall_users`, `errors` |
-| `apps` | `bundle_id`, `app` (configured key, if any), `analytics`, `active_users`, `prev_active_users`, `new_users`, `prev_new_users`, `sessions`, `prev_sessions`, `paywall_users`, `sales`, `trials`, `refunds`, `gross`, `prev_gross`, `errors` |
-| `hourly` | `app`, `hour` (0-23), `today` (empty after the current hour), `yesterday` (whole day) |
+| `apps` | `bundle_id`, `app` (configured key, if any), `analytics`, `active_users`, `prev_active_users`, `new_users`, `prev_new_users`, `sessions`, `prev_sessions`, `paywall_users`, `sales`, `trials`, `refunds`, `gross`, `prev_gross`, `errors`, `prev_sales` (paid sales yesterday up to the same time) |
+| `hourly` | `app`, `hour` (0–23), `today`, `yesterday`, `cumulative_today`, `cumulative_yesterday` |
 | `feed` | same columns as in `portfolio`, only notifications signed today |
+
+In `hourly`, each installation counts once per active hour in `today` and `yesterday`. The cumulative columns count it once per app per day, starting in its first active hour. Both columns for today stop at the current time and return `null` for later hours. Both columns for yesterday cover all 24 hours, including the full hour corresponding to the current partial hour today.
+
+When the comparison clock time falls in a daylight-saving gap, totals include events up to the start of the gap. This applies to both hourly and date-range views.
+
+## global_activity
+
+> Production activity across all apps for an inclusive date range in the reporting time zone, compared with the immediately preceding window of equal length. Both windows include full days unless the selected range ends today, in which case both final days stop at the current local time. Per-app totals use the same definitions as today. Daily counts deduplicate active installations within each app and day. Cumulative counts deduplicate them within each app from the start of its window.
+
+Use `from` and `to` to select local calendar days, including both endpoints. The API rejects invalid dates, future dates and reversed ranges. A single historical day compares with the entire preceding day. The result covers production data for all apps regardless of `app` or `env`. Both global metrics return `app: ""`, `env: "production"` and the effective `from` and `to` dates in the top-level metadata.
+
+| Table | Columns |
+|---|---|
+| `period` | `from_day`, `day`, `prev_from_day`, `prev_day`, `now_local` (local cutoff as HH:MM, or `24:00` for complete days) |
+| `apps` | Same columns as [`today.apps`](#today), with `prev_*` values for the preceding window |
+| `daily` | `app`, `day`, `prev_day`, `current`, `previous`, `cumulative_current`, `cumulative_previous` |
+
+Each configured app has one `daily` row per selected day in chronological order. Days without activity have zero active users and carry forward the cumulative count. The last row's cumulative counts equal `active_users` and `prev_active_users` in `apps`. Sum those counts across apps for portfolio totals. An installation active on multiple days contributes once to its window total.
+
+Complete days use retained daily activity and session counts even beyond `retention_days`. If raw events have expired in the selected window, `paywall_users` and `errors` return `null` for affected apps. A comparison ending at the current local time needs raw events for the previous window's final day. If those events are incomplete, the API returns HTTP 400 with `code: "incomplete_comparison"`. Shorten the range or set `to` before today to compare complete calendar days.
+
+## global_week
+
+> Production activity across all apps over seven local calendar days through now, compared with the preceding seven days ending at the same local time. Per-app totals use the same definitions as today. Daily active users count distinct installations per app and day. Cumulative active users count each installation once per app from the start of its seven-day window through each day.
+
+This fixed seven-day view uses the same tables and retention rules as [`global_activity`](#global_activity). Its current window starts at local midnight six days ago. The previous window starts thirteen days ago and ends seven days ago at the same local time as now. The `app`, `env`, `from` and `to` parameters do not filter the result. Use `global_activity` to choose a different range.
 
 ## store_funnel
 

@@ -26,7 +26,7 @@ type Config struct {
 	// PublicURL is how users and the SDK reach this server. Informational: printed by
 	// check-config and at startup, so you can verify the URL to give to the SDK and App Store Connect.
 	PublicURL string `yaml:"public_url"`
-	// DataDir holds the SQLite database and the session secret. Defaults to
+	// DataDir holds the SQLite database, session secret and dashboard preferences. Defaults to
 	// $HIWIKINSIGHT_DATA_DIR (/data in the container image), then ./data.
 	// Relative paths in this file (data_dir, catalogs, key_path) are resolved against
 	// the directory of the config file, not the working directory.
@@ -66,6 +66,8 @@ type App struct {
 	BundleID string `yaml:"bundle_id"`
 	// Name is the display name; defaults to Key.
 	Name string `yaml:"name"`
+	// DashboardName optionally overrides Name in the dashboard for all interface languages.
+	DashboardName string `yaml:"dashboard_name"`
 	// Color is a dashboard palette slot: purple, teal, orange, pink, blue, violet, green, gold.
 	// Apps without a color take the remaining slots in config order.
 	Color string `yaml:"color"`
@@ -80,6 +82,8 @@ type App struct {
 type Dashboard struct {
 	// Enabled serves the web dashboard under /dashboard.
 	Enabled *bool `yaml:"enabled"`
+	// PinnedApps lists app keys in the default dashboard order before account overrides.
+	PinnedApps []string `yaml:"pinned_apps"`
 	// Users who can sign in. Create a hash with `hiwikinsight hash-password`.
 	Users []User `yaml:"users"`
 	// SessionTTL is how long a sign-in lasts, e.g. "720h".
@@ -436,6 +440,15 @@ func (c *Config) validate() error {
 		if !colorOK[a.Color] {
 			errs = append(errs, fmt.Sprintf("apps[%d] (%s): unknown color %q", i, a.Key, a.Color))
 		}
+	}
+	pinned := make(map[string]bool)
+	for i, key := range c.Dashboard.PinnedApps {
+		if !keys[key] {
+			errs = append(errs, fmt.Sprintf("dashboard.pinned_apps[%d]: unknown app key %q", i, key))
+		} else if pinned[key] {
+			errs = append(errs, fmt.Sprintf("dashboard.pinned_apps[%d]: duplicate app key %q", i, key))
+		}
+		pinned[key] = true
 	}
 	for i, u := range c.Dashboard.Users {
 		if u.Username == "" || !strings.HasPrefix(u.PasswordHash, "$2") {

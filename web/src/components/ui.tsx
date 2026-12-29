@@ -1,7 +1,7 @@
 // Base components: card, KPI, segmented control, select, badge, table, states
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import clsx from 'clsx'
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, Inbox, Info, TriangleAlert } from 'lucide-react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, ChevronLeft, ChevronRight, CircleX, Copy, Inbox, Info, Search, TriangleAlert } from 'lucide-react'
 import type { Cell } from '../api'
 import { delta, fmtInt, fmtPct } from '../format'
 import { Sparkline } from './Chart'
@@ -65,11 +65,28 @@ export function Grid({ children, className }: { children: ReactNode; className?:
 
 export function InfoTip({ text }: { text: string }) {
   const [open, setOpen] = useState(false)
+  const tip = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const el = tip.current
+    if (!el) return
+    const align = () => {
+      const anchor = el.parentElement!.getBoundingClientRect()
+      const center = anchor.left + anchor.width / 2
+      const inset = el.offsetWidth / 2 + 12
+      el.style.marginLeft = Math.max(inset - center, Math.min(0, document.documentElement.clientWidth - inset - center)) + 'px'
+    }
+    align()
+    window.addEventListener('resize', align)
+    return () => window.removeEventListener('resize', align)
+  }, [open])
   return (
-    <span className="relative inline-flex" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <span className="relative inline-flex"
+      onPointerEnter={(e) => { if (e.pointerType === 'mouse') setOpen(true) }}
+      onPointerLeave={(e) => { if (e.pointerType === 'mouse') setOpen(false) }}>
       <button
         type="button"
         aria-label={t('查看口径', 'Show definition')}
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         onBlur={() => setOpen(false)}
         className="inline-flex size-5 items-center justify-center rounded-full text-text-3 transition-ui hover:text-text-2"
@@ -78,6 +95,7 @@ export function InfoTip({ text }: { text: string }) {
       </button>
       {open && (
         <span
+          ref={tip}
           role="tooltip"
           className="absolute top-full left-1/2 z-30 mt-1.5 -translate-x-1/2"
         >
@@ -159,11 +177,13 @@ export function KpiCard({
   )
 }
 
-export function DeltaBadge({ value, inverse }: { value: number | null; inverse?: boolean }) {
+export function DeltaBadge({ value, inverse, format = fmtPct }: {
+  value: number | null; inverse?: boolean; format?: (magnitude: number) => string
+}) {
   if (value === null || !isFinite(value)) {
     return <span className="num inline-flex h-5 items-center rounded-[6px] bg-surface-2 px-1.5 text-caption text-text-3">—</span>
   }
-  const flat = Math.abs(value) < 0.05
+  const flat = format === fmtPct ? Math.abs(value) < 0.05 : value === 0
   const good = inverse ? value < 0 : value > 0
   return (
     <span
@@ -173,7 +193,7 @@ export function DeltaBadge({ value, inverse }: { value: number | null; inverse?:
       )}
     >
       {!flat && (value > 0 ? <ArrowUp size={12} strokeWidth={2.25} /> : <ArrowDown size={12} strokeWidth={2.25} />)}
-      {fmtPct(Math.abs(value))}
+      {format(Math.abs(value))}
     </span>
   )
 }
@@ -253,26 +273,34 @@ export function Segmented<T extends string>({
 // ---------- Select ----------
 
 export function Select<T extends string>({
-  value, options, onChange, ariaLabel, className, searchable, placeholder,
+  value, options, onChange, ariaLabel, className, searchable, searchPlaceholder = t('搜索', 'Search'), placeholder,
 }: {
   value: T
-  options: { value: T; label: string; hint?: string }[]
+  options: { value: T; label: string; hint?: string; icon?: ReactNode }[]
   onChange: (v: T) => void
   ariaLabel: string
   className?: string
   searchable?: boolean
+  searchPlaceholder?: string
   placeholder?: string
 }) {
   const [open, setOpen] = useState(false)
   const [q, setQ] = useState('')
-  const [anchor, setAnchor] = useState({ top: 0, left: 0 })
+  const [anchor, setAnchor] = useState({ top: 0, left: 0, alignEnd: false })
   const ref = useRef<HTMLDivElement>(null)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const search = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
     const onDoc = (e: MouseEvent) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false)
     }
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.isComposing) return
+      setOpen(false)
+      trigger.current?.focus({ preventScroll: true })
+    }
     // The phone menu is fixed to where the button was; any outside scroll would leave it behind
     const onScroll = (e: Event) => {
       if (!ref.current?.contains(e.target as Node)) setOpen(false)
@@ -288,56 +316,94 @@ export function Select<T extends string>({
   }, [open])
   const toggle = () => {
     const r = ref.current?.getBoundingClientRect()
-    if (r) setAnchor({ top: r.bottom + 6, left: r.left })
+    if (r) setAnchor({ top: r.bottom + 6, left: r.left, alignEnd: r.left + 360 > window.innerWidth && r.right >= 360 })
     setOpen((v) => !v)
     setQ('')
   }
   const current = options.find((o) => o.value === value)
-  const shown = q ? options.filter((o) => (o.label + (o.hint ?? '')).toLowerCase().includes(q.toLowerCase())) : options
+  const term = searchable ? q.trim().toLowerCase() : ''
+  const shown = term ? options.filter((o) => [o.label, o.hint, o.value].some((s) => s?.toLowerCase().includes(term))) : options
+  const filter = (text: string) => {
+    setQ(text)
+    list.current?.scrollTo(0, 0)
+  }
+  const choose = (v: T) => {
+    onChange(v)
+    setOpen(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
   return (
     <div ref={ref} className={clsx('relative', className)}>
       <button
+        ref={trigger}
         type="button"
         aria-label={ariaLabel}
         aria-expanded={open}
         onClick={toggle}
         className="press flex h-8 w-full items-center justify-between gap-2 rounded-full bg-fill pr-2.5 pl-3.5 text-small font-medium text-text hover:bg-fill-strong"
       >
-        <span className="truncate">{current?.label ?? placeholder ?? t('请选择', 'Select')}</span>
+        {current?.icon}
+        <span className="flex-1 truncate text-left">{current?.label ?? placeholder ?? t('请选择', 'Select')}</span>
         <ChevronDown size={15} strokeWidth={1.75} className={clsx('shrink-0 text-text-3 transition-transform duration-[var(--spring-dur)] ease-[var(--spring)]', open && 'rotate-180')} />
       </button>
       {/* Below sm the filter bar scrolls horizontally (overflow clips absolute children), so the menu is fixed at the button's position there */}
       {open && (
         <div
           style={{ '--menu-top': `${anchor.top}px`, '--menu-left': `${anchor.left}px` } as CSSProperties}
-          className="material-pop pop-in fixed top-[var(--menu-top)] left-[var(--menu-left)] z-40 w-max min-w-32 max-w-[min(360px,90vw)] origin-top-left rounded-[14px] p-1.5 sm:absolute sm:top-full sm:left-0 sm:mt-1.5 sm:min-w-full"
+          className={clsx(
+            'material-pop pop-in fixed z-40 origin-top-left rounded-[14px] p-1.5 sm:absolute sm:top-full sm:mt-1.5',
+            searchable && anchor.alignEnd ? 'sm:right-0 sm:left-auto sm:origin-top-right' : 'sm:right-auto sm:left-0',
+            searchable
+              ? 'inset-x-4 top-[min(var(--menu-top),45dvh)] flex max-h-[calc(100dvh-min(var(--menu-top),45dvh)-1rem)] flex-col sm:w-max sm:max-w-[360px] sm:min-w-[max(100%,16rem)] sm:max-h-none'
+              : 'top-[var(--menu-top)] left-[var(--menu-left)] w-max min-w-32 max-w-[min(360px,90vw)] sm:min-w-full',
+          )}
         >
           {searchable && (
-            <input
-              autoFocus
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder={t('搜索', 'Search')}
-              className="mb-1 h-8 w-full rounded-[6px] bg-surface-2 px-2.5 text-small text-text outline-none placeholder:text-text-3"
-            />
+            <div className="mb-1 flex h-10 shrink-0 items-center gap-2 rounded-[8px] bg-fill pl-2.5 text-text-3 focus-within:ring-1 focus-within:ring-primary sm:h-8">
+              <Search size={15} className="shrink-0" />
+              <input
+                ref={search}
+                size={1}
+                autoFocus={window.matchMedia('(pointer: fine)').matches}
+                aria-label={searchPlaceholder}
+                placeholder={searchPlaceholder}
+                value={q}
+                onChange={(e) => filter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
+                  e.preventDefault()
+                  if (term && shown.length) choose(shown[0].value)
+                }}
+                className="h-full min-w-0 flex-1 bg-transparent text-[16px] text-text outline-none placeholder:text-text-3 sm:text-small"
+              />
+              {q && (
+                <button type="button" aria-label={t('清空搜索', 'Clear search')}
+                  onClick={() => { filter(''); search.current?.focus() }}
+                  className="press flex size-10 items-center justify-center hover:text-text sm:size-8">
+                  <CircleX size={16} />
+                </button>
+              )}
+            </div>
           )}
-          <div className="scroll-thin max-h-72 overflow-y-auto">
+          <div ref={list} className="scroll-thin max-h-72 overflow-y-auto overscroll-contain">
             {shown.map((o) => (
               <button
                 key={o.value}
                 type="button"
-                onClick={() => { onChange(o.value); setOpen(false) }}
+                onClick={() => choose(o.value)}
                 className={clsx(
                   'group/opt flex h-8 w-full items-center gap-3 rounded-[8px] px-2.5 text-left text-small transition-ui hover:bg-primary hover:text-on-primary active:bg-primary active:text-on-primary',
+                  searchable && 'max-sm:h-11',
                   o.value === value ? 'text-text' : 'text-text-2',
                 )}
               >
+                {o.icon}
                 <span className="flex-1 truncate">{o.label}</span>
                 {o.hint && <span className="num text-caption font-normal text-text-3 group-hover/opt:text-on-primary/70">{o.hint}</span>}
                 <Check size={14} strokeWidth={2} className={clsx('shrink-0 text-primary group-hover/opt:text-on-primary', o.value !== value && 'invisible')} />
               </button>
             ))}
-            {shown.length === 0 && <div className="px-2.5 py-2 text-small text-text-3">{t('无匹配项', 'No matches')}</div>}
+            {shown.length === 0 && <div role="status" className="px-2.5 py-2 text-small text-text-3">{t('无匹配项', 'No matches')}</div>}
           </div>
         </div>
       )}
@@ -445,10 +511,11 @@ export interface Column<T> {
   sortValue?: (row: T) => number | string
   width?: string
   className?: string
+  headerClassName?: string
 }
 
 export function DataTable<T>({
-  columns, data, rowKey, onRowClick, defaultSort, empty, maxRows,
+  columns, data, rowKey, onRowClick, defaultSort, empty, maxRows, rowPriority,
 }: {
   columns: Column<T>[]
   data: T[]
@@ -457,13 +524,20 @@ export function DataTable<T>({
   defaultSort?: { key: string; desc: boolean }
   empty?: ReactNode
   maxRows?: number
+  rowPriority?: (row: T) => number
 }) {
   const [sort, setSort] = useState(defaultSort)
   const col = columns.find((c) => c.key === sort?.key)
   let sorted = data
-  if (col?.sortValue && sort) {
-    const sv = col.sortValue
+  const sv = col?.sortValue
+  if (rowPriority || (sv && sort)) {
     sorted = [...data].sort((a, b) => {
+      // A descending column reverses only the metric, never the pinned order.
+      if (rowPriority) {
+        const priority = rowPriority(a) - rowPriority(b)
+        if (priority) return priority
+      }
+      if (!sv || !sort) return 0
       const x = sv(a)
       const y = sv(b)
       const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
@@ -480,12 +554,14 @@ export function DataTable<T>({
             {columns.map((c, i) => (
               <th
                 key={c.key}
+                aria-sort={sort?.key === c.key ? (sort.desc ? 'descending' : 'ascending') : undefined}
                 style={{ width: c.width }}
                 className={clsx(
                   'h-9 px-3 text-caption font-medium whitespace-nowrap text-text-3',
                   c.align === 'right' ? 'text-right' : 'text-left',
                   i === 0 && 'sticky left-0 z-10 bg-surface pl-4 sm:pl-6',
                   i === columns.length - 1 && 'pr-4 sm:pr-6',
+                  c.headerClassName,
                 )}
               >
                 {c.sortValue ? (

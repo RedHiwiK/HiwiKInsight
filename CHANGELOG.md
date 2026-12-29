@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.6.0] — 2026-12-29
+
+### Added
+
+- The All apps group separates Store performance from User activity. User activity compares all or pinned apps over today, 7, 28, 90 days or a custom date range. The `global_activity` metric provides daily and cumulative counts alongside the preceding period. The seven-day `global_week` metric remains available.
+- User activity starts with five active apps and lets you choose up to eight for the chart, toggle the remaining apps as a group and search the full ranking. The app picker adds search above ten apps. Settings supports drag and drop for pinned apps.
+- Set default pins with `dashboard.pinned_apps`. Settings saves personal app order on the server and can import pins from the current browser. The app picker and cross-app tables honor this order and show App Store icons.
+- The Store performance table for today keeps change badges, switches between percentages and absolute changes, and separates paywall viewers from sales.
+- Optional `apps[].dashboard_name` overrides an app's dashboard label without changing its identity or its name in notifications and reports.
+
+### Upgrade
+
+Existing configurations work unchanged. The SQLite schema stays at version 14. Save the previous configuration before enabling new options, since older binaries reject unknown keys. Back up `data_dir/app-order/` alongside SQLite to preserve personal pin lists.
+
 ## [v1.5.1] — 2026-12-27
 
 ### Fixed
@@ -116,7 +130,9 @@ Back up the database before upgrading. Migration 14 rebuilds the `v_user_summary
 - Deployment assets: multi-arch container image on GHCR, Docker Compose with Caddy, systemd unit, nginx example, release archives for linux and darwin (amd64, arm64).
 - Documentation in `docs/`, `AGENTS.md` for AI coding agents, English and Chinese READMEs.
 
-[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.6.0...HEAD
+[v1.6.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.5.1...v1.6.0
+[v1.5.1]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.5.0...v1.5.1
 [v1.5.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.1...v1.5.0
 [v1.4.1]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.0...v1.4.1
 [v1.4.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.3.0...v1.4.0

@@ -69,6 +69,12 @@ func Run(ctx context.Context, db *sql.DB, name string, p Params) (*Result, error
 			if err != nil {
 				return nil, err
 			}
+			if name == "global_activity" || name == "global_week" {
+				// The period captures the same local clock reading used by the query.
+				period := tables[0].Rows[0]
+				p.App, p.Env = "", "production"
+				p.From, p.To = period[0].(string), period[1].(string)
+			}
 			return &Result{Metric: name, Definition: d.Definition, App: p.App, Env: p.Env, From: p.From, To: p.To, Tables: tables}, nil
 		}
 	}
