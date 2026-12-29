@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -41,6 +42,9 @@ type Handler struct {
 	// Rates returns exchange rates for the dashboard's display currencies
 	// (1 base currency = N units); nil shows the base currency only.
 	Rates func() map[string]float64
+	// IconPath resolves configured bundle IDs to cached PNG files.
+	IconPath   func(string) string
+	IconsReady <-chan struct{}
 }
 
 func New(db *sql.DB, cfg *config.Config, cat *catalog.Set) *Handler {
@@ -54,6 +58,7 @@ func (h *Handler) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/query/metric/{name}", h.auth(h.metric))
 	mux.HandleFunc("GET /v1/query/user/{id}", h.auth(h.user))
 	mux.HandleFunc("GET /v1/query/meta", h.auth(h.meta))
+	mux.HandleFunc("GET /v1/query/app-icon/{key}", h.auth(h.appIcon))
 }
 
 func (h *Handler) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -161,8 +166,6 @@ func RunSQL(ctx context.Context, db *sql.DB, q string) (*SQLResult, error) {
 
 // ---------- metrics ----------
 
-var dayRE = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-
 // defaultApp is the first configured app.
 func (h *Handler) defaultApp() string {
 	if len(h.cfg.Apps) > 0 {
@@ -193,13 +196,16 @@ func (h *Handler) params(r *http.Request) (metrics.Params, error) {
 	if p.To == "" {
 		p.To = today
 	}
-	if p.From == "" {
-		p.From = mustDay(p.To).AddDate(0, 0, -29).Format("2006-01-02")
+	to, toErr := tz.ParseDay(p.To)
+	if p.From == "" && toErr == nil {
+		p.From = to.AddDate(0, 0, -29).Format(time.DateOnly)
 	}
-	if !dayRE.MatchString(p.From) || !dayRE.MatchString(p.To) || p.From > p.To {
+	from, fromErr := tz.ParseDay(p.From)
+	if fromErr != nil || toErr != nil || p.From > p.To {
 		return p, errors.New("from/to must be YYYY-MM-DD and from <= to")
 	}
-	if mustDay(p.To).Sub(mustDay(p.From)) > maxDays*24*time.Hour {
+	// Count calendar days so a fall-back transition does not shorten the allowed range.
+	if to.After(from.AddDate(0, 0, maxDays)) {
 		return p, fmt.Errorf("range too large (max %d days)", maxDays)
 	}
 	p.Limit, _ = strconv.Atoi(q.Get("limit"))
@@ -214,11 +220,6 @@ func (h *Handler) params(r *http.Request) (metrics.Params, error) {
 	return p, nil
 }
 
-func mustDay(s string) time.Time {
-	t, _ := tz.ParseDay(s)
-	return t
-}
-
 func (h *Handler) metric(w http.ResponseWriter, r *http.Request) {
 	p, err := h.params(r)
 	if err != nil {
@@ -228,6 +229,10 @@ func (h *Handler) metric(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), sqlTimeout)
 	defer cancel()
 	res, err := metrics.Run(ctx, h.db, r.PathValue("name"), p)
+	if errors.Is(err, metrics.ErrIncompleteComparison) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error(), "code": "incomplete_comparison"})
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -260,12 +265,37 @@ func (h *Handler) user(w http.ResponseWriter, r *http.Request) {
 type appMeta struct {
 	Key             string            `json:"key"`
 	Name            string            `json:"name"`
+	DashboardName   string            `json:"dashboard_name,omitempty"`
+	IconURL         string            `json:"icon_url,omitempty"`
 	Bundle          string            `json:"bundle"`
 	Color           string            `json:"color"`
 	Products        map[string]string `json:"products"`
 	PaywallContexts map[string]string `json:"paywall_contexts"`
 	Modules         [][2]string       `json:"modules"`
 	Events          map[string]string `json:"events"`
+}
+
+func (h *Handler) appIcon(w http.ResponseWriter, r *http.Request) {
+	app, ok := h.cfg.AppByKey(r.PathValue("key"))
+	if !ok || h.IconPath == nil {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(h.IconPath(app.BundleID))
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeContent(w, r, "icon.png", info.ModTime(), f)
 }
 
 // palette is the order in which apps without a configured color get one.
@@ -306,9 +336,23 @@ func AppColors(apps []config.App) map[string]string {
 // The dashboard also uses it to check whether it is signed in.
 func (h *Handler) meta(w http.ResponseWriter, r *http.Request) {
 	colors := AppColors(h.cfg.Apps)
+	pending := false
+	if h.IconsReady != nil {
+		select {
+		case <-h.IconsReady:
+		default:
+			pending = true
+		}
+	}
 	apps := []appMeta{}
 	for _, a := range h.cfg.Apps {
-		apps = append(apps, appMeta{Key: a.Key, Name: a.Name, Bundle: a.BundleID, Color: colors[a.Key],
+		var iconURL string
+		if h.IconPath != nil {
+			if info, err := os.Stat(h.IconPath(a.BundleID)); err == nil && info.Mode().IsRegular() {
+				iconURL = fmt.Sprintf("/v1/query/app-icon/%s?v=%d", a.Key, info.ModTime().UnixNano())
+			}
+		}
+		apps = append(apps, appMeta{Key: a.Key, Name: a.Name, DashboardName: a.DashboardName, IconURL: iconURL, Bundle: a.BundleID, Color: colors[a.Key],
 			Products: orEmpty(a.Products), PaywallContexts: orEmpty(a.PaywallContexts),
 			Modules: h.catalog.Modules(a.Key), Events: h.catalog.EventDescs(a.Key)})
 	}
@@ -317,7 +361,7 @@ func (h *Handler) meta(w http.ResponseWriter, r *http.Request) {
 		rates = h.Rates()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"apps": apps, "today": tz.Today(), "timezone": h.cfg.Timezone,
+		"apps": apps, "icons_pending": pending, "today": tz.Today(), "timezone": h.cfg.Timezone,
 		"currency": h.cfg.Currency, "fx": rates,
 	})
 }

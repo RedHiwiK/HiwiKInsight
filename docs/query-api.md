@@ -34,6 +34,7 @@ All queries run on a read-only SQLite connection (`mode=ro` and `query_only`), s
 |---|---|
 | `GET /v1/query/describe` | Semantic layer as Markdown |
 | `GET /v1/query/meta` | Apps, today's date, time zone, currency, exchange rates |
+| `GET /v1/query/app-icon/{key}` | Cached App Store icon for a configured app |
 | `GET /v1/query/metric/{name}` | Run a built-in metric |
 | `POST /v1/query/sql` | Run read-only SQL |
 | `GET /v1/query/user/{install_id}` | One user's summary, calendar and recent events |
@@ -91,6 +92,12 @@ curl -s -H "Authorization: Bearer demo-token" https://insight.example.com/v1/que
 ```
 
 Apps are in config order with their resolved palette color. `fx` holds the exchange rates (1 base unit = N units) for the dashboard's display currencies; it may be empty until rates are fetched.
+
+An app can also have a `dashboard_name` label and a versioned, same-origin `icon_url`. While `icons_pending` is true, the server is refreshing its icon cache after startup. The dashboard can render immediately and refresh this metadata when the icons are ready.
+
+### GET /v1/query/app-icon/{key}
+
+Use the `icon_url` from `meta` with the same credentials as other queries. This endpoint returns an 84 × 84 PNG from the local cache. An unknown app key or missing icon returns HTTP 404. Requests never trigger a download from Apple.
 
 ### GET /v1/query/metric/{name}
 

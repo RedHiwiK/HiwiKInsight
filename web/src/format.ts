@@ -81,6 +81,10 @@ function parseDay(d: string): Date {
   return new Date(y, (m || 1) - 1, day || 1)
 }
 
+export function fmtWeekday(d: string): string {
+  return (getLang() === 'en' ? weekdaysEn : weekdays)[parseDay(d).getDay()]
+}
+
 /** Axis label: 9/23; monthly granularity: 2026-09 -> 9月 / Sep */
 export function fmtAxisDay(d: string): string {
   if (/^\d{4}-\d{2}$/.test(d)) return fmtMonth(Number(d.slice(5)))

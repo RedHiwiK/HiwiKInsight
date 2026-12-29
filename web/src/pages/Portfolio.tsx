@@ -3,12 +3,13 @@ import { useState } from 'react'
 import clsx from 'clsx'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
-import { Calendar, CloudDownload } from 'lucide-react'
+import { Calendar, CloudDownload, Pin } from 'lucide-react'
 import { api, num, rows, type Cell } from '../api'
 import { paletteSlots, productName, slotColor, useMeta } from '../data'
 import { addDays, countryName, fmtInt, fmtLongDay, fmtMoney, fmtMoneyAxis, fmtMonth, fmtPct, delta, moneyBasis } from '../format'
-import { baseCurrency, t } from '../prefs'
-import { DateRangePopover, Page } from '../components/Layout'
+import { baseCurrency, pinRank, t, usePrefs } from '../prefs'
+import { AppIcon } from '../components/AppIcon'
+import { DateRangePopover, Page, portfolioItem } from '../components/Layout'
 import {
   Badge, BarList, Card, DataTable, DeltaBadge, Dot, EmptyState, Grid, InlineBar, KpiCard, KpiRow, QueryState, Segmented,
   type Column, type Tone,
@@ -46,6 +47,35 @@ function eventBadge(type: string, subtype: string): { label: string; tone: Tone 
 
 const monthAxis = (m: string) => fmtMonth(Number(m.slice(5)))
 const fmtMonthLong = (m: string) => fmtLongDay(m.slice(0, 7))
+
+function AppIdentity({ bundle, name, compact }: { bundle: string; name: string; compact?: boolean }) {
+  const { apps } = useMeta()
+  const { pinnedApps } = usePrefs()
+  const app = apps.find((a) => a.bundle === bundle) ?? { name, color: 'purple' }
+  return (
+    <span className={clsx('flex shrink-0 items-center', compact ? 'gap-2' : 'h-12 gap-2.5 text-body font-medium')}>
+      <AppIcon app={app} size={compact ? 20 : 28} />
+      <span className={clsx('truncate', compact ? 'w-16 text-text-2' : 'max-w-28 sm:max-w-52')} title={name}>{name}</span>
+      {!compact && pinnedApps.includes(bundle) && (
+        <span className="inline-flex text-primary" title={t('已置顶', 'Pinned')}>
+          <Pin size={13} fill="currentColor" aria-hidden />
+          <span className="sr-only">{t('已置顶', 'Pinned')}</span>
+        </span>
+      )}
+    </span>
+  )
+}
+
+function useAppTable(nameOf: (bundle: string) => string) {
+  const { pinnedApps } = usePrefs()
+  const appColumn: Column<Row> = {
+    key: 'app', title: 'App', render: (r) => (
+      <AppIdentity bundle={String(r.bundle_id)} name={nameOf(String(r.bundle_id))} />
+    ),
+  }
+  const rowPriority = (r: Row) => pinRank(pinnedApps, String(r.bundle_id))
+  return { appColumn, rowPriority }
+}
 
 export function PortfolioPage() {
   const meta = useMeta()
@@ -147,24 +177,18 @@ export function PortfolioPage() {
   const max12 = Math.max(...apps.map((a) => num(a.last_12m_proceeds)), 1)
 
   const subtitle = isToday
-    ? t(`全部 App 今天的实时数据${todayPeriod ? ` · 截至 ${todayPeriod.now_local}，对比昨日同一时刻` : ''}`,
-      `Today across all apps, real time${todayPeriod ? ` · as of ${todayPeriod.now_local}, vs. yesterday at the same time` : ''}`)
+    ? t(`今日流水、成交与退款${todayPeriod ? ` · 截至 ${todayPeriod.now_local}，对比昨日同期` : ''}`,
+      `Today's gross sales, purchases and refunds${todayPeriod ? ` · as of ${todayPeriod.now_local}, vs. yesterday at the same time` : ''}`)
     : synced && period
-    ? t(`全部 App 的收入与规模 · 报表截至 ${fmtLongDay(String(period.through_day))}（太平洋时间）`,
-      `Revenue and scale across all apps · reports through ${fmtLongDay(String(period.through_day))} (Pacific Time)`)
-    : t('全部 App 的收入与规模', 'Revenue and scale across all apps')
+    ? t(`到手收入、下载与商店转化 · 报表截至 ${fmtLongDay(String(period.through_day))}（太平洋时间）`,
+      `Proceeds, downloads and conversion · reports through ${fmtLongDay(String(period.through_day))} (Pacific Time)`)
+    : t('到手收入、下载与商店转化', 'Proceeds, downloads and store conversion')
   const kinds = kindMeta()
 
+  const { appColumn, rowPriority } = useAppTable(nameOf)
   const maxCvr = Math.max(...storeApps.map((a) => num(a.cvr)), 0.1)
   const storeColumns: Column<Row>[] = [
-    {
-      key: 'app', title: 'App', render: (r) => (
-        <span className="flex items-center gap-2">
-          <Dot color={colorOf(String(r.bundle_id))} />
-          <span className="font-medium">{nameOf(String(r.bundle_id))}</span>
-        </span>
-      ),
-    },
+    appColumn,
     { key: 'imp', title: t('曝光', 'Impressions'), align: 'right', sortValue: (r) => num(r.impressions_unique), render: (r) => fmtInt(r.impressions_unique) },
     { key: 'pv', title: t('产品页', 'Page views'), align: 'right', sortValue: (r) => num(r.page_views_unique), render: (r) => fmtInt(r.page_views_unique) },
     { key: 'first', title: t('首次下载', 'First downloads'), align: 'right', sortValue: (r) => num(r.first_downloads), render: (r) => fmtInt(r.first_downloads) },
@@ -182,14 +206,7 @@ export function PortfolioPage() {
   ]
 
   const columns: Column<Row>[] = [
-    {
-      key: 'app', title: 'App', render: (r) => (
-        <span className="flex items-center gap-2">
-          <Dot color={colorOf(String(r.bundle_id))} />
-          <span className="font-medium">{nameOf(String(r.bundle_id))}</span>
-        </span>
-      ),
-    },
+    appColumn,
     {
       key: 'mtd', title: t('本月至今', 'Month to date'), align: 'right', sortValue: (r) => num(r.mtd_proceeds), render: (r) => (
         <span className="inline-flex items-center gap-2">
@@ -223,7 +240,7 @@ export function PortfolioPage() {
 
   return (
     <Page
-      title={t('经营总览', 'Portfolio')}
+      title={portfolioItem().label}
       subtitle={subtitle}
       actions={
         <div className="relative flex shrink-0 items-center gap-1">
@@ -263,7 +280,7 @@ export function PortfolioPage() {
         ) : tq.error ? (
           <QueryState loading={false} error={tq.error} onRetry={() => tq.refetch()}>{null}</QueryState>
         ) : (
-          <TodayView data={tq.data} apps={todayApps} feed={todayFeed} colorOf={colorOf} nameOf={nameOf} keyOf={keyOf} productOf={productOf} />
+          <TodayView data={tq.data} apps={todayApps} feed={todayFeed} nameOf={nameOf} keyOf={keyOf} productOf={productOf} />
         )
       ) : q.isPending ? (
         <div className="skeleton h-[420px] w-full" />
@@ -315,6 +332,7 @@ export function PortfolioPage() {
               columns={columns}
               data={apps}
               rowKey={(r) => String(r.bundle_id)}
+              rowPriority={rowPriority}
               defaultSort={{ key: '12m', desc: true }}
               onRowClick={(r) => {
                 const key = keyOf(String(r.bundle_id))
@@ -357,7 +375,7 @@ export function PortfolioPage() {
               ) : <EmptyState />}
             </Card>
             <Card span={5} title={t('实时动态', 'Live feed')} info={t('App Store 服务器通知（正式环境），金额为售价', 'App Store server notifications (production); amounts are list price')}>
-              <Feed feed={feed} colorOf={colorOf} nameOf={nameOf} productOf={productOf} />
+              <Feed feed={feed} nameOf={nameOf} productOf={productOf} />
             </Card>
           </Grid>
 
@@ -369,6 +387,7 @@ export function PortfolioPage() {
                 columns={storeColumns}
                 data={storeApps}
                 rowKey={(r) => String(r.bundle_id)}
+                rowPriority={rowPriority}
                 defaultSort={{ key: 'imp', desc: true }}
                 onRowClick={(r) => {
                   const key = keyOf(String(r.bundle_id))
@@ -382,16 +401,15 @@ export function PortfolioPage() {
 
       {!isToday && !q.isPending && !synced && feed.length > 0 && (
         <Card title={t('实时动态', 'Live feed')} info={t('App Store 服务器通知（正式环境），金额为售价', 'App Store server notifications (production); amounts are list price')}>
-          <Feed feed={feed} colorOf={colorOf} nameOf={nameOf} productOf={productOf} />
+          <Feed feed={feed} nameOf={nameOf} productOf={productOf} />
         </Card>
       )}
     </Page>
   )
 }
 
-function Feed({ feed, colorOf, nameOf, productOf }: {
+function Feed({ feed, nameOf, productOf }: {
   feed: Row[]
-  colorOf: (b: string) => string
   nameOf: (b: string) => string
   productOf: (b: string, id: string) => string
 }) {
@@ -413,8 +431,7 @@ function Feed({ feed, colorOf, nameOf, productOf }: {
         return (
           <li key={i} className="flex items-center gap-2.5 border-b border-border py-2.5 text-small last:border-b-0">
             <span className="num w-[76px] shrink-0 text-caption font-normal text-text-3">{String(f.time_local).slice(5, 16)}</span>
-            <Dot color={colorOf(String(f.bundle_id))} />
-            <span className="w-16 shrink-0 truncate text-text-2">{nameOf(String(f.bundle_id))}</span>
+            <AppIdentity bundle={String(f.bundle_id)} name={nameOf(String(f.bundle_id))} compact />
             <Badge tone={b.tone}>{b.label}</Badge>
             <span className="min-w-0 flex-1 truncate text-text-3" title={String(f.product_id ?? '')}>{product}</span>
             {sign !== 0 && (
@@ -429,11 +446,30 @@ function Feed({ feed, colorOf, nameOf, productOf }: {
   )
 }
 
-function TodayView({ data, apps, feed, colorOf, nameOf, keyOf, productOf }: {
+function TodayValue({ current, previous, money = false, reserve = true }: {
+  current: Cell; previous: Cell; money?: boolean; reserve?: boolean
+}) {
+  const { absoluteChange } = usePrefs()
+  const format = money ? fmtMoney : fmtInt
+  const change = absoluteChange && current != null && previous != null
+    ? num(current) - num(previous) : delta(current, previous)
+  const muted = !num(current) && !change
+  return (
+    <span className="inline-flex items-center gap-2">
+      <span className={muted ? 'text-text-3' : 'font-medium'}>{format(current)}</span>
+      {reserve && (
+        <span className="inline-flex min-w-[68px] justify-start">
+          {change != null && !muted && <DeltaBadge value={change} format={absoluteChange ? format : undefined} />}
+        </span>
+      )}
+    </span>
+  )
+}
+
+function TodayView({ data, apps, feed, nameOf, keyOf, productOf }: {
   data: Parameters<typeof rows>[0]
   apps: Row[]
   feed: Row[]
-  colorOf: (b: string) => string
   nameOf: (b: string) => string
   keyOf: (b: string) => string | undefined
   productOf: (b: string, id: string) => string
@@ -454,36 +490,31 @@ function TodayView({ data, apps, feed, colorOf, nameOf, keyOf, productOf }: {
   }
   const hourLabel = (v: string) => `${v.padStart(2, '0')}:00`
 
+  const { appColumn, rowPriority } = useAppTable(nameOf)
+  const { absoluteChange, setAbsoluteChange } = usePrefs()
+  const compareGross = apps.some((r) => num(r.prev_gross) !== 0 || (absoluteChange && num(r.gross) !== 0))
   const columns: Column<Row>[] = [
-    {
-      key: 'app', title: 'App', render: (r) => (
-        <span className="flex items-center gap-2">
-          <Dot color={colorOf(String(r.bundle_id))} />
-          <span className="font-medium">{nameOf(String(r.bundle_id))}</span>
-        </span>
-      ),
-    },
+    appColumn,
     ...(['active_users', 'new_users', 'sessions'] as const).map((f): Column<Row> => ({
       key: f, align: 'right', sortValue: (r) => num(r[f]),
       title: f === 'active_users' ? t('活跃用户', 'Active users') : f === 'new_users' ? t('真新增', 'New users') : t('会话', 'Sessions'),
-      render: (r) => (r.analytics ? (
-        <span className="inline-flex items-center gap-2">
-          {fmtInt(r[f])}
-          <DeltaBadge value={delta(r[f], r[`prev_${f}`])} />
-        </span>
-      ) : <span className="text-text-3">—</span>),
+      headerClassName: 'pr-[88px]',
+      render: (r) => r.analytics
+        ? <TodayValue current={r[f]} previous={r[`prev_${f}`]} />
+        : <span className="pr-[76px] text-text-3">—</span>,
     })),
     {
-      key: 'paywall', title: t('付费墙 → 成交', 'Paywall → Sales'), align: 'right', sortValue: (r) => num(r.paywall_users),
-      render: (r) => <span className="text-text-2">{r.analytics ? fmtInt(r.paywall_users) : '—'} → {fmtInt(r.sales)}</span>,
+      key: 'paywall', title: t('付费墙人数', 'Paywall viewers'), align: 'right', sortValue: (r) => num(r.paywall_users),
+      render: (r) => <span className={!num(r.paywall_users) ? 'text-text-3' : ''}>{r.analytics ? fmtInt(r.paywall_users) : '—'}</span>,
     },
     {
-      key: 'gross', title: t('流水', 'Gross'), align: 'right', sortValue: (r) => num(r.gross), render: (r) => (
-        <span className="inline-flex items-center gap-2">
-          {fmtMoney(r.gross)}
-          <DeltaBadge value={delta(r.gross, r.prev_gross)} />
-        </span>
-      ),
+      key: 'sales', title: t('成交笔数', 'Sales'), align: 'right', sortValue: (r) => num(r.sales),
+      render: (r) => <span className={!num(r.sales) ? 'text-text-3' : ''}>{fmtInt(r.sales)}</span>,
+    },
+    {
+      key: 'gross', title: t('流水', 'Gross'), align: 'right', sortValue: (r) => num(r.gross),
+      headerClassName: compareGross ? 'pr-[88px]' : undefined,
+      render: (r) => <TodayValue current={r.gross} previous={r.prev_gross} money reserve={compareGross} />,
     },
     {
       key: 'errors', title: t('错误', 'Errors'), align: 'right', sortValue: (r) => num(r.errors),
@@ -513,11 +544,26 @@ function TodayView({ data, apps, feed, colorOf, nameOf, keyOf, productOf }: {
           info={t(`error 事件次数；${vsYesterday}`, `error event count; ${vsYesterday}`)} />
       </KpiRow>
 
-      <Card title={t('各 App 今日', 'Apps today')} info={t(`变化为${vsYesterday}；成交为 App Store 确认的付费笔数`, `Changes are ${vsYesterday}; sales are paid transactions confirmed by the App Store`)}>
+      <Card
+        title={t('各 App 今日表现', 'Apps today')}
+        bodyClassName="today-apps"
+        info={t(`变化为${vsYesterday}。付费墙人数为去重用户，成交笔数包含续订。`, `Changes are ${vsYesterday}. Paywall viewers are unique users. Sales include renewals.`)}
+        actions={
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="hidden text-small text-text-2 sm:inline">{t('较昨日同期', 'vs. yesterday')}</span>
+            <Segmented
+              size="sm" value={absoluteChange ? 'absolute' : 'percent'} ariaLabel={t('较昨日同期', 'Change vs. yesterday')}
+              options={[{ value: 'absolute', label: t('增减值', 'Change') }, { value: 'percent', label: t('百分比', 'Percent') }]}
+              onChange={(choice) => setAbsoluteChange(choice === 'absolute')}
+            />
+          </div>
+        }
+      >
         <DataTable
           columns={columns}
           data={apps}
           rowKey={(r) => String(r.bundle_id)}
+          rowPriority={rowPriority}
           defaultSort={{ key: 'active_users', desc: true }}
           onRowClick={(r) => {
             const key = keyOf(String(r.bundle_id))
@@ -544,7 +590,7 @@ function TodayView({ data, apps, feed, colorOf, nameOf, keyOf, productOf }: {
           ) : <EmptyState />}
         </Card>
         <Card span={5} title={t('今日成交动态', 'Live feed today')} info={t('今天的 App Store 服务器通知（正式环境），金额为售价', "Today's App Store server notifications (production); amounts are list price")}>
-          <Feed feed={feed} colorOf={colorOf} nameOf={nameOf} productOf={productOf} />
+          <Feed feed={feed} nameOf={nameOf} productOf={productOf} />
         </Card>
       </Grid>
     </>
