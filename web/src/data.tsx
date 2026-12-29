@@ -4,7 +4,7 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router'
 import { api, type AppMeta, type Meta, type MetricResult } from './api'
 import { addDays, shortModuleName } from './format'
-import { getLang, t } from './prefs'
+import { getLang, orderApps, t, useAppOrder } from './prefs'
 
 const MetaContext = createContext<Meta | null>(null)
 
@@ -20,6 +20,13 @@ export function useMeta(): Meta {
   const m = useContext(MetaContext)
   if (!m) throw new Error('MetaProvider missing')
   return m
+}
+
+export function useOrderedApps() {
+  const { apps } = useMeta()
+  const { order } = useAppOrder()
+  const ids = order.data?.app_order
+  return useMemo(() => ids ? orderApps(apps, ids) : apps, [apps, ids])
 }
 
 /** App color palette slots (meta app.color) -> chart tokens; ECharts resolves c1..c8 through usePalette */

@@ -46,11 +46,16 @@ export interface Meta {
 
 export interface AppOrder {
   account: string
-  pinned_apps: string[]
-  customized: boolean
+  app_order: string[]
+  followed_apps: string[]
+  order_customized: boolean
+  follows_customized: boolean
 }
 
-export type AppOrderUpdate = { pinned_apps: string[] } | { reset: true }
+export type AppOrderUpdate =
+  | { app_order: string[]; followed_apps?: string[] }
+  | { followed_apps: string[] }
+  | { reset_order: true }
 export type AppOrderEdit = { account: string; update: AppOrderUpdate; importing?: boolean }
 
 /** Error from the API, with the HTTP status and the parsed JSON body */

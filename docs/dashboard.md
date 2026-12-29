@@ -25,7 +25,7 @@ Most pages share a header with:
 | Page | Path | What it shows | Main metrics |
 |---|---|---|---|
 | Store performance | `/dashboard/` | Today's gross sales, trials, refunds and live transactions across apps. Historical reports show proceeds, first downloads, revenue mix, countries and store conversion. | `today`, `portfolio`, `store_funnel` |
-| User activity | `/global` | Active installations, new users, sessions and paid sales across all or pinned apps. Compare app trends and the previous period. | `today`, `global_activity` |
+| User activity | `/global` | Active installations, new users, sessions and paid sales across all apps or just the apps you follow. Compare app trends and the previous period. | `today`, `global_activity` |
 | Overview | `/overview` | One app: KPIs vs. the previous period, daily active mix, user tiers, top modules, app versions | `overview`, `active_users`, `returning`, `module_usage`, `distribution` |
 | Engagement | `/activity` | Do users come back every day: L7 and L28 active-day distributions, DAU/WAU/MAU, new/returning/resurrected users, daily sessions | `activity_days`, `active_users`, `returning`, `sessions_daily` |
 | Retention | `/retention` | Retention heatmap and curve for truly new users | `retention` |
@@ -37,7 +37,7 @@ Most pages share a header with:
 | Devices & Regions | `/devices` | Devices, OS versions, app versions, regions, storefronts, languages of active users | `distribution` |
 | Events | `/events` | Pick any event: trend by day/week/month, grouped by a param, param breakdown, catalog description | `event_trend` |
 | Errors | `/errors` | Daily error counts and the error list sorted by affected users | `errors` |
-| Settings | `/settings` | App order, theme, language, display currency, report previews, sign-out | |
+| Settings | `/settings` | App order and following, theme, language, display currency, report previews, sign-out | |
 
 Historical Store performance reports and Acquisition require [App Store Connect sync](app-store-setup.md). Today's gross sales come from App Store server notifications. Activity comes from production analytics.
 
@@ -45,7 +45,7 @@ Historical Store performance reports and Acquisition require [App Store Connect 
 
 The default view covers seven days including today. Choose Today for hourly activity, 7, 28 or 90 days for daily activity, or the calendar for custom dates. The comparison covers the immediately preceding period of equal length. When the selection ends today, both periods stop at the same local time on their last day. Opening an app from the activity list keeps the selected dates.
 
-The trend chart starts with up to five active apps, pinned first and then by active users. **Compare** lets you choose up to eight apps. The **Others** line combines the remaining active apps and starts hidden. Tap it to show the total as a dashed line. These choices stay in the URL when you change dates or reload. All apps and Pinned each keep their own selection. Tap an individual legend item to temporarily hide or show its line.
+The trend chart starts with the first five active apps in your display order. **Compare** lets you choose up to eight apps. The **Others** line combines the remaining active apps and starts hidden. Tap it to show the total as a dashed line. These choices stay in the URL when you change dates or reload. **All apps** and **Following** each keep their own selection. Tap an individual legend item to temporarily hide or show its line.
 
 The summary cards, app list and overall comparison always cover the full selected scope. When it contains more than seven apps, **View all** opens a searchable list with the current and previous counts and their difference.
 
@@ -53,9 +53,11 @@ Daily counts deduplicate installations within each app and day. Cumulative count
 
 ## App order
 
-Use **Settings → App order** to pin apps. Drag a pinned app by its handle or use the up and down arrows. Release to save or press Escape to cancel a drag. The picker and cross-app tables show pinned apps first. Column sorting changes the remaining rows. User activity can limit its charts and totals to pinned apps.
+In **Settings → App order & following**, drag an app by its handle. Release to save or press Escape to cancel. Tap the handle to move one place, or focus it and press the up or down arrow key. The app picker, cross-app tables and activity charts use this order. Click a metric header in a cross-app table to sort all rows descending, click again for ascending, then once more to return to your saved order.
 
-The initial order comes from [`dashboard.pinned_apps`](configuration.md#dashboard). Personal changes follow the signed-in account across browsers. **Unpin all** saves an empty list. **Reset to default** follows the current server settings again. If this browser has older pins and the account still uses the default order, **Import order** saves those pins to the account.
+Select **Follow** to include an app in **User activity → Following**. The filtered list keeps the same relative order. **Unfollow all** clears the followed set and keeps the order. **Reset order** restores the [deployment order](configuration.md#dashboard) and keeps the apps you follow.
+
+Both preferences sync across browsers for your account. Existing pins supply the initial order and followed set. If the account has no personal preferences, **Import** can apply an older list saved in this browser to both settings.
 
 ## Languages, theme and currencies
 

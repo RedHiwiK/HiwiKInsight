@@ -1,24 +1,25 @@
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { useLocation } from 'react-router'
-import { ChevronDown, ChevronUp, GripVertical, Pin } from 'lucide-react'
+import { GripVertical, Star } from 'lucide-react'
 import type { AppOrderUpdate } from '../api'
 import { useMeta } from '../data'
-import { legacyPins, t, useAppOrder } from '../prefs'
+import { legacyPins, orderApps, t, useAppOrder } from '../prefs'
 import { AppIcon } from './AppIcon'
 import { Card, QueryState } from './ui'
 
-const moveButton = 'press flex size-11 items-center justify-center rounded-full text-text-2 enabled:hover:bg-fill disabled:opacity-30 max-[375px]:w-9 sm:size-9'
-
 // Keep the captured handle in its original DOM position until release. Moving it in
 // the document mid-gesture can lose touch capture and dispatch a click to another row.
-function dragPin(event: ReactPointerEvent<HTMLSpanElement>, from: number, count: number, done: (to: number) => void) {
-  const handle: HTMLSpanElement = event.currentTarget
+function dragApp(event: ReactPointerEvent<HTMLButtonElement>, from: number, begin: () => void, done: (to: number) => void) {
+  const handle: HTMLButtonElement = event.currentTarget
   const { pointerId, clientY: startY } = event
   const list = handle.closest('ol')!
-  const rows = Array.from(list.children).slice(0, count) as HTMLLIElement[]
+  const rows = Array.from(list.children) as HTMLLIElement[]
+  const count = rows.length
   const row = rows[from]
   const height = rows[0].getBoundingClientRect().height
   const grab = startY - row.getBoundingClientRect().top
+  // The touch target extends into the card inset, beyond the list's left edge.
+  const inset = list.getBoundingClientRect().left - handle.getBoundingClientRect().left
   const controller = new AbortController()
   const options = { signal: controller.signal }
   let x = event.clientX, y = startY, target = from, frame = 0
@@ -27,7 +28,7 @@ function dragPin(event: ReactPointerEvent<HTMLSpanElement>, from: number, count:
 
   function position() {
     const { top, left, right } = list.getBoundingClientRect()
-    if (x < left || x > right || y < top || y >= top + count * height || y < 0 || y >= window.innerHeight) return -1
+    if (x < left - inset || x > right || y < top || y >= top + count * height || y < 0 || y >= window.innerHeight) return -1
     const slot = Math.max(0, Math.min(count - 1, (y - top - grab) / height))
     row.style.transform = `translateY(${(slot - from) * height}px)`
     return Math.round(slot)
@@ -39,7 +40,7 @@ function dragPin(event: ReactPointerEvent<HTMLSpanElement>, from: number, count:
     const edge = 56
     const speed = y < 2 * edge && bounds.top < edge ? -Math.min(1, (2 * edge - y) / edge)
       : y > window.innerHeight - edge && bottom > window.innerHeight ? (y - window.innerHeight + edge) / edge : 0
-    if (speed && x >= bounds.left && x <= bounds.right && y >= 0 && y < window.innerHeight) {
+    if (speed && x >= bounds.left - inset && x <= bounds.right && y >= 0 && y < window.innerHeight) {
       window.scrollBy({ top: speed * Math.min(time - lastTime, 32) * 0.65, behavior: 'instant' })
     }
     lastTime = time
@@ -70,7 +71,10 @@ function dragPin(event: ReactPointerEvent<HTMLSpanElement>, from: number, count:
     if (e.pointerId !== pointerId) return
     x = e.clientX
     y = e.clientY
-    if (!frame && Math.abs(y - startY) > 4) frame = requestAnimationFrame(render)
+    if (!frame && Math.abs(y - startY) > 4) {
+      begin()
+      frame = requestAnimationFrame(render)
+    }
   }, options)
   handle.addEventListener('pointerup', (e) => {
     if (e.pointerId !== pointerId) return
@@ -86,6 +90,96 @@ function dragPin(event: ReactPointerEvent<HTMLSpanElement>, from: number, count:
   return cancel
 }
 
+function OrderHandle({ app, index, count, dragging, onDrag, onStep }: {
+  app: { name: string; bundle: string }
+  index: number
+  count: number
+  dragging: number | null
+  onDrag: (event: ReactPointerEvent<HTMLButtonElement>, begin: () => void) => void
+  onStep: (offset: number, handle: HTMLButtonElement) => void
+}) {
+  const handle = useRef<HTMLButtonElement>(null)
+  const menu = useRef<HTMLDivElement>(null)
+  const suppressClick = useRef(false)
+  const [open, setOpen] = useState(false)
+  const [above, setAbove] = useState(false)
+
+  useLayoutEffect(() => {
+    if (!open) return
+    const align = () => {
+      const rect = handle.current!.getBoundingClientRect()
+      const below = window.innerHeight - rect.bottom
+      setAbove(below < menu.current!.offsetHeight + 12 && rect.top > below)
+    }
+    align()
+    window.addEventListener('resize', align)
+    return () => window.removeEventListener('resize', align)
+  }, [open, index, count])
+
+  function step(offset: number) {
+    if (index + offset < 0 || index + offset >= count) return
+    setOpen(false)
+    onStep(offset, handle.current!)
+  }
+
+  return (
+    <div className="relative -mr-1 -ml-3 shrink-0 sm:-ml-2"
+      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false) }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) {
+          setOpen(false)
+          handle.current?.focus({ preventScroll: true })
+        }
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault()
+          step(e.key === 'ArrowUp' ? -1 : 1)
+        }
+      }}>
+      <button
+        ref={handle}
+        type="button"
+        data-drag-handle={app.bundle}
+        aria-label={t(`调整 ${app.name} 的顺序`, `Reorder ${app.name}`)}
+        aria-description={t(`第 ${index + 1} 位，共 ${count} 款`, `Position ${index + 1} of ${count}`)}
+        aria-expanded={open}
+        aria-keyshortcuts="ArrowUp ArrowDown"
+        disabled={dragging !== null && dragging !== index}
+        title={t('拖动排序，或点击微调', 'Drag to reorder or click to move one place')}
+        onPointerDown={(event) => {
+          suppressClick.current = false
+          onDrag(event, () => {
+            // Releasing a drag can still fire click, even back at the original position.
+            suppressClick.current = true
+            setOpen(false)
+          })
+        }}
+        onContextMenu={(event) => event.preventDefault()}
+        onClick={(e) => {
+          if (dragging !== null || (e.detail > 0 && suppressClick.current)) return
+          e.currentTarget.focus({ preventScroll: true })
+          setOpen(!open)
+        }}
+        className={`flex size-11 touch-none scroll-mt-20 items-center justify-center rounded-full select-none sm:size-9 ${dragging === index
+          ? 'cursor-grabbing bg-primary-soft text-primary'
+          : 'cursor-grab text-text-3 hover:bg-fill hover:text-text-2 active:bg-primary-soft active:text-primary aria-expanded:bg-primary-soft aria-expanded:text-primary'}`}
+      >
+        <GripVertical size={18} aria-hidden />
+      </button>
+      {open && (
+        <div ref={menu} className={`material-pop pop-in absolute left-0 z-30 w-max min-w-32 rounded-[14px] p-1.5 ${above
+          ? 'bottom-full mb-1.5 origin-bottom-left' : 'top-full mt-1.5 origin-top-left'}`}>
+          {[-1, 1].map((offset) => index + offset >= 0 && index + offset < count && (
+            <button key={offset} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => step(offset)}
+              className="flex h-11 w-full items-center rounded-[8px] px-3 text-small hover:bg-fill active:bg-fill-strong sm:h-9">
+              {offset < 0 ? t('上移一位', 'Move up') : t('下移一位', 'Move down')}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function AppOrderSettings() {
   const { apps } = useMeta()
   const { order, save } = useAppOrder()
@@ -96,7 +190,6 @@ export function AppOrderSettings() {
   const apply = (update: AppOrderUpdate, importing = false) => {
     if (order.data) save.mutate({ account: order.data.account, update, importing })
   }
-  const setPinnedApps = (pinned_apps: string[]) => apply({ pinned_apps })
   const { hash } = useLocation()
   const anchor = useRef<HTMLDivElement>(null)
   const keyboardTarget = useRef<HTMLButtonElement | null>(null)
@@ -111,40 +204,52 @@ export function AppOrderSettings() {
     }
   }, [hash])
 
-  // Moving a focused row in the DOM can drop keyboard focus, especially at the ends of the list.
+  // Moving a focused row in the DOM can drop keyboard focus.
   useLayoutEffect(() => {
     const button = keyboardTarget.current
     if (!button || save.isPending) return
-    const next = button.isConnected && !button.disabled ? button : button.closest('li')?.querySelector<HTMLButtonElement>('button:enabled')
-    if (document.activeElement === document.body || document.activeElement === button) (next ?? anchor.current)?.focus({ preventScroll: true })
+    if (document.activeElement === document.body || document.activeElement === button) {
+      const next = button.isConnected && !button.disabled ? button : anchor.current
+      next?.focus({ preventScroll: true })
+      if (next === button) button.scrollIntoView({ block: 'nearest' })
+    }
     keyboardTarget.current = null
   }, [save.isPending, order.data])
 
   const byBundle = new Map(apps.map((app) => [app.bundle, app]))
   // The query remains authoritative. An unsuccessful save automatically drops the preview.
   const pending = save.isPending ? save.variables.update : undefined
-  const current = pending && 'pinned_apps' in pending ? pending.pinned_apps : order.data?.pinned_apps
-  const pins = (current ?? []).filter((bundle) => byBundle.has(bundle))
-  const pinned = pins.map((bundle) => byBundle.get(bundle)!)
-  const ordered = [...pinned, ...apps.filter((app) => !pins.includes(app.bundle))]
-  const legacy = order.data?.customized ? [] : legacyPins().filter((bundle) => byBundle.has(bundle))
+  const current = pending && 'app_order' in pending ? pending.app_order : order.data?.app_order
+  const ordered = orderApps(apps, current ?? [])
+  const follows = pending && 'followed_apps' in pending ? pending.followed_apps : order.data?.followed_apps
+  const followed = new Set((follows ?? []).filter((id) => byBundle.has(id)))
+  const customized = order.data?.order_customized || order.data?.follows_customized
+  const legacy = customized ? [] : legacyPins().filter((id) => byBundle.has(id))
 
   function move(index: number, offset: number) {
-    const next = [...pins]
+    const next = ordered.map((app) => app.bundle)
     const [bundle] = next.splice(index, 1)
     next.splice(index + offset, 0, bundle)
-    setPinnedApps(next)
+    apply({ app_order: next })
   }
 
-  function startDrag(event: ReactPointerEvent<HTMLSpanElement>, index: number) {
+  function toggleFollow(bundle: string) {
+    const next = new Set(followed)
+    if (next.has(bundle)) next.delete(bundle)
+    else next.add(bundle)
+    apply({ followed_apps: [...next] })
+  }
+
+  function startDrag(event: ReactPointerEvent<HTMLButtonElement>, index: number, begin: () => void) {
     if (locked || cancelDrag.current || !event.isPrimary || event.button !== 0) return
-    event.preventDefault()
-    cancelDrag.current = dragPin(event, index, pins.length, (to) => {
+    cancelDrag.current = dragApp(event, index, () => {
+      begin()
+      setDragging(index)
+    }, (to) => {
       cancelDrag.current = null
       setDragging(null)
       if (to >= 0 && to !== index) move(index, to - index)
     })
-    setDragging(index)
   }
 
   return (
@@ -154,91 +259,73 @@ export function AppOrderSettings() {
       tabIndex={-1}
       className="scroll-mt-20 focus:outline-none"
       onClickCapture={(e) => {
-        if (e.detail === 0 && e.target instanceof HTMLElement) keyboardTarget.current = e.target.closest('button')
+        if (e.detail === 0 && e.target instanceof HTMLElement) keyboardTarget.current = e.target.closest('button:not([data-drag-handle])')
       }}
     >
       <Card
-        title={t('App 排序', 'App order')}
+        title={t('App 排序与关注', 'App order & following')}
         actions={
           <button
             type="button"
-            className="press min-h-8 rounded-full px-2 text-small font-medium text-primary enabled:hover:bg-primary-soft disabled:text-text-3"
-            disabled={locked || !order.data?.customized}
-            title={t('使用服务器预设的置顶顺序', 'Use the default order set on the server')}
-            onClick={() => apply({ reset: true })}
+            className="press -mr-2 min-h-8 rounded-full px-2 text-small font-medium text-primary enabled:hover:bg-primary-soft disabled:text-text-3"
+            disabled={locked || !order.data?.order_customized}
+            title={t('恢复默认顺序，保留已关注的 App', 'Restore the default order and keep the apps you follow')}
+            onClick={() => apply({ reset_order: true })}
           >
-            {t('恢复默认', 'Reset to default')}
+            {t('恢复默认顺序', 'Reset order')}
           </button>
         }
       >
         <p className="-mt-2 mb-2 text-small text-text-2">
-          {t('置顶的 App 在各看板和 App 选择器中优先显示。拖动手柄或点击箭头调整顺序。', 'Pinned apps appear first on dashboards and in the app picker. Drag a handle or use the arrows to reorder them.')}
+          {t('拖动左侧手柄排序，轻点可微调。关注仅用于筛选。', 'Drag a handle to reorder, or tap it to move one place. Following only affects filters.')}
         </p>
         <QueryState loading={order.isPending} error={order.error} onRetry={() => order.refetch()} height={112}>
           {legacy.length > 0 && (
             <div className="my-3 flex flex-wrap items-center gap-2 rounded-sm bg-fill px-3 py-2 text-small">
               <span className="min-w-0 flex-1 basis-60 text-text-2">
-                {t('此浏览器曾置顶 ', 'Previously pinned in this browser ')}
+                {t('按此浏览器的旧顺序排列并关注 ', 'Import this browser’s previous order and follow ')}
                 {legacy.map((id) => byBundle.get(id)!.name).join(t('、', ', '))}
-                {t('。导入后将替换当前顺序。', '. Importing replaces the current order.')}
+                {t('。', '.')}
               </span>
               <button type="button" className="press h-9 px-2 font-medium text-primary disabled:opacity-40"
-                disabled={locked} onClick={() => apply({ pinned_apps: legacy }, true)}>
-                {t('导入排序', 'Import order')}
+                disabled={locked} onClick={() => apply({ app_order: orderApps(apps, legacy).map((app) => app.bundle), followed_apps: legacy }, true)}>
+                {t('导入', 'Import')}
               </button>
             </div>
           )}
-          <span className="sr-only" role="status">
-            {pins.length
-              ? t('置顶顺序', 'Pinned order') + ' ' + pinned.map((app) => app.name).join(t('、', ', '))
-              : t('未置顶任何 App', 'No pinned apps')}
-          </span>
-          <fieldset className="min-w-0" disabled={locked} aria-busy={save.isPending}>
+          <fieldset className="min-w-0" disabled={busy} aria-busy={save.isPending}>
             {/* Scroll anchoring can pull the dropped row offscreen after a long drag. */}
             <ol className={dragging !== null ? 'cursor-grabbing select-none' : undefined} style={{ overflowAnchor: 'none' }}>
               {ordered.map((app, index) => {
-                const isPinned = index < pins.length
+                const isFollowed = followed.has(app.bundle)
+                const action = isFollowed ? t(`取消关注 ${app.name}`, `Unfollow ${app.name}`) : t(`关注 ${app.name}`, `Follow ${app.name}`)
                 return (
-                  <li key={app.bundle} className={`flex min-h-12 items-center gap-2 border-b border-border py-1 last:border-0 max-[375px]:gap-1 sm:gap-3 ${dragging === index
+                  <li key={app.bundle} className={`flex min-h-12 items-center gap-1.5 border-b border-border py-1 last:border-0 max-[375px]:gap-1 sm:gap-3 ${dragging === index
                     ? 'relative z-10 rounded-sm bg-surface shadow-pop ring-1 ring-primary/50'
                     : dragging !== null ? 'motion-safe:transition-transform motion-safe:duration-150' : ''}`}>
+                    {ordered.length > 1 && (
+                      <OrderHandle app={app} index={index} count={ordered.length} dragging={dragging}
+                        onDrag={(event, begin) => startDrag(event, index, begin)}
+                        onStep={(offset, handle) => {
+                          if (locked || cancelDrag.current) return
+                          keyboardTarget.current = handle
+                          move(index, offset)
+                        }} />
+                    )}
                     <AppIcon app={app} size={28} />
                     <span className="min-w-0 flex-1 truncate text-body font-medium" title={app.name}>{app.name}</span>
-                    {isPinned && (
-                      <div className="flex shrink-0">
-                        {pins.length > 1 && (
-                          <span
-                            aria-hidden
-                            data-drag-handle={app.bundle}
-                            title={t(`拖动调整 ${app.name} 的顺序`, `Drag to reorder ${app.name}`)}
-                            onPointerDown={(event) => startDrag(event, index)}
-                            onContextMenu={(event) => event.preventDefault()}
-                            className={`flex size-11 touch-none items-center justify-center rounded-full select-none sm:size-9 ${dragging === index
-                              ? 'cursor-grabbing bg-primary-soft text-primary'
-                              : busy ? 'opacity-30' : 'cursor-grab text-text-2 hover:bg-fill'}`}
-                          >
-                            <GripVertical size={18} strokeWidth={2} />
-                          </span>
-                        )}
-                        <button type="button" className={moveButton} disabled={index === 0}
-                          aria-label={t(`上移 ${app.name}`, `Move ${app.name} up`)} onClick={() => move(index, -1)}>
-                          <ChevronUp size={17} aria-hidden />
-                        </button>
-                        <button type="button" className={moveButton} disabled={index === pins.length - 1}
-                          aria-label={t(`下移 ${app.name}`, `Move ${app.name} down`)} onClick={() => move(index, 1)}>
-                          <ChevronDown size={17} aria-hidden />
-                        </button>
-                      </div>
-                    )}
                     <button
                       type="button"
-                      aria-label={isPinned ? t(`取消置顶 ${app.name}`, `Unpin ${app.name}`) : t(`置顶 ${app.name}`, `Pin ${app.name}`)}
-                      onClick={() => setPinnedApps(isPinned ? pins.filter((id) => id !== app.bundle) : [...pins, app.bundle])}
-                      className="press flex h-11 shrink-0 items-center rounded-full sm:h-9"
+                      disabled={dragging !== null}
+                      aria-label={action}
+                      aria-pressed={isFollowed}
+                      title={action}
+                      onClick={() => toggleFollow(app.bundle)}
+                      className="press group flex h-11 w-24 shrink-0 items-center justify-center rounded-full max-[390px]:-mr-2 max-[390px]:w-11 sm:h-9"
                     >
-                      <span className={`inline-flex h-8 min-w-20 items-center justify-center gap-1.5 rounded-full px-2.5 text-small font-medium transition-ui max-[405px]:min-w-16 max-[405px]:px-1.5 max-[355px]:min-w-9 ${isPinned ? 'bg-primary-soft text-primary' : 'bg-fill text-text-2 hover:bg-fill-strong'}`}>
-                        <Pin size={14} strokeWidth={1.75} fill={isPinned ? 'currentColor' : 'none'} aria-hidden className="min-[355px]:max-[405px]:hidden" />
-                        <span className="max-[355px]:sr-only">{isPinned ? t('取消置顶', 'Unpin') : t('置顶', 'Pin')}</span>
+                      <span className={`inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-full text-small font-medium transition-ui max-[390px]:w-8 ${isFollowed ? 'bg-primary-soft text-primary' : 'text-text-2 group-hover:bg-fill'}`}>
+                        <Star size={16} strokeWidth={1.75} fill={isFollowed ? 'currentColor' : 'none'} aria-hidden />
+                        <span className="max-[390px]:sr-only">{isFollowed ? t('已关注', 'Following') : t('关注', 'Follow')}</span>
                       </span>
                     </button>
                   </li>
@@ -250,7 +337,7 @@ export function AppOrderSettings() {
             {save.isError ? (
               <div role="alert" className="flex items-center gap-2 text-danger">
                 {t('保存失败', 'Could not save')}
-                {(!save.variables.importing || !order.data?.customized) && (
+                {(!save.variables.importing || !customized) && (
                   <button type="button" disabled={locked} className="press h-9 px-2 font-medium text-primary" onClick={() => save.mutate(save.variables)}>
                     {t('重试', 'Retry')}
                   </button>
@@ -258,15 +345,13 @@ export function AppOrderSettings() {
               </div>
             ) : (
               <span role="status" className="text-text-2">
-                {save.isPending ? t('正在保存…', 'Saving…') : order.data?.customized
-                  ? t('已保存自定义排序', 'Custom order saved')
-                  : t('使用默认排序', 'Using the default order')}
+                {save.isPending ? t('正在保存…', 'Saving…') : t(`已关注 ${followed.size} 款 App`, `Following ${followed.size} ${followed.size === 1 ? 'app' : 'apps'}`)}
               </span>
             )}
-            {pins.length > 0 && (
+            {followed.size > 0 && (
               <button type="button" className="press h-9 px-2 font-medium text-primary disabled:opacity-40"
-                disabled={locked} onClick={() => setPinnedApps([])}>
-                {t('取消全部置顶', 'Unpin all')}
+                disabled={locked} onClick={() => apply({ followed_apps: [] })}>
+                {t('取消全部关注', 'Unfollow all')}
               </button>
             )}
           </div>

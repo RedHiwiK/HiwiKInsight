@@ -6,9 +6,9 @@ import {
   Activity, Boxes, Calendar, ChartPie, ChartSpline, LayoutDashboard, Menu, Radar, Repeat,
   Settings, Smartphone, Store, TriangleAlert, Users, Wallet, X,
 } from 'lucide-react'
-import { envOptions, rangeOptions, useFilters, useMeta, type Env } from '../data'
+import { envOptions, rangeOptions, useFilters, useOrderedApps, type Env } from '../data'
 import { addDays } from '../format'
-import { pinRank, t, usePrefs } from '../prefs'
+import { t } from '../prefs'
 import { AppIcon } from './AppIcon'
 import { Badge, Segmented, Select } from './ui'
 
@@ -225,9 +225,7 @@ export function Page({ title, subtitle, children, hideFilters, hideEnv, actions 
 
 function FilterBar({ hideEnv }: { hideEnv?: boolean }) {
   const f = useFilters()
-  const meta = useMeta()
-  const { pinnedApps } = usePrefs()
-  const apps = [...meta.apps].sort((a, b) => pinRank(pinnedApps, a.bundle) - pinRank(pinnedApps, b.bundle))
+  const apps = useOrderedApps()
   return (
     <div className="scroll-thin -mx-4 flex items-center gap-2 overflow-x-auto px-4 pb-0.5 sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0">
       <Select

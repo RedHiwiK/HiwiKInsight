@@ -41,8 +41,8 @@ export function SettingsPage() {
   ]
   const me = useQuery({ queryKey: ['me'], queryFn: api.me, staleTime: 5 * 60_000 })
   const subtitle = t('外观、语言和币种只保存在当前浏览器。', 'Appearance, language and currency are saved in this browser. ')
-    + (me.data?.auth ? t('App 排序随账户同步。', 'App order syncs with your account.')
-      : t('App 排序保存在服务器上。', 'App order is saved on the server.'))
+    + (me.data?.auth ? t('App 排序和关注随账户同步。', 'Your app order and the apps you follow sync across devices.')
+      : t('App 排序和关注保存在服务器上。', 'The server saves your app order and the apps you follow.'))
   const [signingOut, setSigningOut] = useState(false)
   const signOut = async () => {
     setSigningOut(true)

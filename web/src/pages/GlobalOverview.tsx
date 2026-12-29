@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import clsx from 'clsx'
 import { CirclePlus } from 'lucide-react'
 import { api, ApiError, num, rows, type AppMeta, type MetricResult } from '../api'
-import { paletteSlots, slotColor, useFilters, useMeta } from '../data'
+import { paletteSlots, slotColor, useFilters, useMeta, useOrderedApps } from '../data'
 import { addDays, delta, fmtAxisDay, fmtInt, fmtLongDay, fmtWeekday } from '../format'
-import { pinRank, t, useAppOrder, usePrefs } from '../prefs'
+import { t, useAppOrder, usePrefs } from '../prefs'
 import { ActivityComparison } from '../components/ActivityComparison'
 import { ActivityRanking } from '../components/ActivityRanking'
 import { TrendChart } from '../components/Chart'
@@ -80,24 +80,25 @@ function dateLabel(from: string, to: string) {
 }
 
 export function GlobalOverview() {
-  const { apps } = useMeta()
+  const apps = useOrderedApps()
   const { order } = useAppOrder()
-  const { pinnedApps } = usePrefs()
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
   const f = useFilters('7')
-  const pinnedOnly = params.get('scope') === 'pinned'
+  const scope = params.get('scope')
+  const followingOnly = scope === 'following' || scope === 'pinned'
   const today = params.get('period') === 'today' && f.range !== 'custom'
   const custom = f.range === 'custom'
   const live = today || f.to === f.today
   const current = today ? t('今日', 'Today') : custom ? t('本期', 'Selected') : t(`近 ${f.range} 天`, `Last ${f.range} days`)
   const previous = today ? t('昨日', 'Yesterday') : custom ? t('上期', 'Prior') : t(`前 ${f.range} 天`, `Prior ${f.range} days`)
   const detailRange = custom ? '&from=' + f.from + '&to=' + f.to : today ? '&from=' + f.today + '&to=' + f.today : '&range=' + f.range
-  const pinned = apps.filter((app) => pinnedApps.includes(app.bundle))
+  const followed = apps.filter((app) => order.data?.followed_apps.includes(app.bundle))
+  const scopedApps = followingOnly ? followed : apps
   const query = useQuery({
     queryKey: today ? ['today'] : ['global_activity', f.from, f.to],
     queryFn: () => today ? api.metric('today', {}) : api.metric('global_activity', { from: f.from, to: f.to }),
-    enabled: !pinnedOnly || pinned.length > 0,
+    enabled: !followingOnly || followed.length > 0,
     refetchInterval: live ? 60_000 : false,
   })
   const period = rows(query.data, 'period')[0]
@@ -119,12 +120,12 @@ export function GlobalOverview() {
       actions={
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
           <Segmented
-            ariaLabel={t('App 范围', 'App scope')} value={pinnedOnly ? 'pinned' : 'all'}
+            ariaLabel={t('App 范围', 'App scope')} value={followingOnly ? 'following' : 'all'}
             options={[
               { value: 'all', label: t('全部 App', 'All apps') + ' · ' + apps.length },
-              { value: 'pinned', label: t('已置顶', 'Pinned') + ' · ' + (order.data ? pinned.length : '–') },
+              { value: 'following', label: t('已关注', 'Following') + ' · ' + (order.data ? followed.length : '–') },
             ]}
-            onChange={(scope) => f.set({ scope: scope === 'pinned' ? scope : null })}
+            onChange={(scope) => f.set({ scope: scope === 'following' ? scope : null })}
           />
           <DateRangeControl includeToday value={today ? 'today' : f.range} from={today ? f.today : f.from} to={f.to} max={f.today}
             onPreset={(v) => f.set({ period: v === 'today' ? 'today' : null, range: v === 'today' ? null : v, from: null, to: null })}
@@ -132,18 +133,20 @@ export function GlobalOverview() {
         </div>
       }
     >
-      {pinnedOnly && !pinned.length ? (
+      {followingOnly && !followed.length ? (
         <QueryState loading={order.isPending} error={order.error} onRetry={() => order.refetch()}>
-          <Card><EmptyState title={t('还没有置顶的 App', 'No pinned apps yet')}
-            hint={t('在设置中置顶你关心的 App，就能单独查看它们的汇总。', 'Pin apps in Settings to see their combined activity here.')} /></Card>
+          <Card><EmptyState title={t('还没有关注的 App', 'No followed apps yet')}
+            hint={<Link to="/settings#app-order" className="inline-flex min-h-11 items-center font-medium text-primary hover:underline">
+              {t('去设置中关注 App', 'Follow apps in Settings')}
+            </Link>} /></Card>
         </QueryState>
       ) : query.error instanceof ApiError && query.error.body.code === 'incomplete_comparison' ? (
         <Card><EmptyState title={t('上期部分数据已过保留期', 'Some prior events have expired')}
           hint={t('无法按当前时刻对比。请缩短日期范围，或将结束日期选在昨天及以前。',
             'A same-time comparison needs raw events. Shorten the range or choose an end date before today.')} /></Card>
       ) : (
-        <QueryState loading={query.isPending} error={query.error} onRetry={() => query.refetch()} empty={!apps.length}>
-          {query.data && period && <ActivitySummary key={today ? 'today' : 'daily'} data={query.data} pinnedOnly={pinnedOnly}
+        <QueryState loading={query.isPending || order.isPending} error={query.error} onRetry={() => query.refetch()} empty={!apps.length}>
+          {query.data && period && <ActivitySummary key={today ? 'today' : 'daily'} data={query.data} apps={scopedApps} followingOnly={followingOnly}
             timeline={{ days, asOf, hour: num(period.hour), current, previous, detailRange }} />}
         </QueryState>
       )}
@@ -151,12 +154,13 @@ export function GlobalOverview() {
   )
 }
 
-function ActivitySummary({ data, pinnedOnly, timeline }: {
-  data: MetricResult; pinnedOnly: boolean; timeline: Timeline
+function ActivitySummary({ data, apps, followingOnly, timeline }: {
+  data: MetricResult; apps: AppMeta[]; followingOnly: boolean; timeline: Timeline
 }) {
-  const { apps } = useMeta()
-  const { pinnedApps, absoluteChange } = usePrefs()
-  const selected = rows(data, 'apps').filter((r) => r.analytics && (!pinnedOnly || pinnedApps.includes(String(r.bundle_id))))
+  const { absoluteChange } = usePrefs()
+  const { apps: catalog } = useMeta()
+  const keys = new Set(apps.map((app) => app.key))
+  const selected = rows(data, 'apps').filter((r) => r.analytics && keys.has(String(r.app)))
   const sum = (key: string) => selected.reduce((total, r) => total + num(r[key]), 0)
   const byKey = new Map(selected.map((r) => [r.app, r]))
   const points = activityPoints(data, timeline.days)
@@ -164,7 +168,7 @@ function ActivitySummary({ data, pinnedOnly, timeline }: {
     const row = byKey.get(app.key)
     if (!row) return []
     return [{ app, current: num(row.active_users), previous: num(row.prev_active_users), points: points.get(app.key) ?? [] }]
-  }).sort((a, b) => pinRank(pinnedApps, a.app.bundle) - pinRank(pinnedApps, b.app.bundle) || b.current - a.current)
+  })
   const active = activity.filter((a) => a.current > 0)
   const kpi = (field: string, label: string, info: string, suffix: string) => {
     const current = sum(field)
@@ -192,8 +196,8 @@ function ActivitySummary({ data, pinnedOnly, timeline }: {
           t('App Store 通知中售价大于零的成交笔数，包含续订。', 'Paid transactions in App Store notifications, including renewals.'), t('笔', ''))}
       </div>
       <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(350px,1fr)]">
-        <AppTrends key={pinnedOnly ? 'pinned' : 'all'} activity={activity} active={active} timeline={timeline} pinnedOnly={pinnedOnly} />
-        <ActivityRanking activity={activity} timeline={timeline} groups={trendGroups(apps, active, active.slice(0, 7))} />
+        <AppTrends key={followingOnly ? 'following' : 'all'} activity={activity} active={active} timeline={timeline} followingOnly={followingOnly} />
+        <ActivityRanking activity={activity} timeline={timeline} groups={trendGroups(catalog, active, active.slice(0, 7))} />
       </div>
       <OverallComparison activity={activity} timeline={timeline} />
     </>
@@ -243,21 +247,21 @@ function MeasureSwitch({ daily, label, value, onChange }: {
     options={daily ? [interval, cumulative] : [cumulative, interval]} />
 }
 
-function AppTrends({ activity, active, timeline, pinnedOnly }: {
-  activity: AppActivity[]; active: AppActivity[]; timeline: Timeline; pinnedOnly: boolean
+function AppTrends({ activity, active, timeline, followingOnly }: {
+  activity: AppActivity[]; active: AppActivity[]; timeline: Timeline; followingOnly: boolean
 }) {
   const { apps } = useMeta()
   const { days, hour, asOf } = timeline
   const [mode, setMode] = useState<Measure>(days ? 'interval' : 'cumulative')
   const [hidden, setHidden] = useState<string[]>([])
   const [params, setParams] = useSearchParams()
-  const compareKey = pinnedOnly ? 'pinnedCompare' : 'compare'
-  const othersKey = pinnedOnly ? 'pinnedOthers' : 'others'
+  // Retain per-scope chart choices in links shared by older dashboard versions.
+  const compareKey = followingOnly ? 'pinnedCompare' : 'compare'
+  const othersKey = followingOnly ? 'pinnedOthers' : 'others'
   const showOthers = params.get(othersKey) === '1'
   const defaults = active.slice(0, defaultLineCount)
-  const byKey = new Map(activity.map((a) => [a.app.key, a]))
-  const selected = [...new Set(params.get(compareKey)?.split(','))]
-    .flatMap((key) => byKey.get(key) ?? []).slice(0, paletteSlots.length)
+  const chosen = new Set(params.get(compareKey)?.split(','))
+  const selected = activity.filter(({ app }) => chosen.has(app.key)).slice(0, paletteSlots.length)
   const groups = trendGroups(apps, active, selected.length ? selected : defaults)
   const setComparison = (keys: string[] | null) => {
     const next = new URLSearchParams(params)
@@ -293,7 +297,7 @@ function AppTrends({ activity, active, timeline, pinnedOnly }: {
     : t('累计按每个安装 ID 今天第一次活跃的时间计入。每小时在各小时内分别去重。', 'Cumulative counts each installation at its first activity today. Hourly counts distinct installations in each hour.')
   return (
     <Card title={days ? t(timeline.current + '活跃趋势', 'Activity by day') : t('今日活跃趋势', "Today's activity")}
-      info={definition + t('默认对比最多 5 款活跃 App，置顶优先。点图例可切换曲线。「其他」合计其余活跃 App。选择仅影响本图。', ' The chart starts with up to five active apps, pinned first. Tap a legend item to toggle it. Others sums the remaining active apps. Changes affect only this chart.')}
+      info={definition + t('按展示顺序默认对比前 5 款活跃 App。点图例可切换曲线。「其他」合计其余活跃 App。选择仅影响本图。', ' The chart starts with the first five active apps in your display order. Tap a legend item to toggle it. Others sums the remaining active apps. Changes affect only this chart.')}
       actions={<>
         {activity.length > 1 && !!groups.length && <ActivityComparison
           activity={activity} defaults={defaults.map((a) => a.app.key)}
