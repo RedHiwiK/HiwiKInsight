@@ -434,18 +434,22 @@ func moduleUsage(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		p.App, p.Env, p.From, p.To).Scan(&activeUsers); err != nil {
 		return nil, err
 	}
+	// Group both kinds in one pass. Unnamed groups cannot match a duration,
+	// and a screen with only leave events is not a view.
 	const q = `
 		WITH v AS (
-			SELECT %[1]s AS k, COUNT(*) AS views, COUNT(DISTINCT install_id) AS users
-			FROM v_screen_usage WHERE app = ? AND env = ? AND day BETWEEN ? AND ? AND kind = 'viewed' GROUP BY %[1]s
-		), l AS (
-			SELECT %[1]s AS k, ROUND(AVG(duration_s), 1) AS avg_duration_s
-			FROM v_screen_usage WHERE app = ? AND env = ? AND day BETWEEN ? AND ? AND kind = 'left' GROUP BY %[1]s
+			SELECT %[1]s AS k,
+				COUNT(*) FILTER (WHERE kind = 'viewed') AS views,
+				COUNT(DISTINCT install_id) FILTER (WHERE kind = 'viewed') AS users,
+				ROUND(AVG(duration_s) FILTER (WHERE kind = 'left'), 1) AS avg_duration_s
+			FROM v_screen_usage WHERE app = ? AND env = ? AND day BETWEEN ? AND ?
+			GROUP BY 1 HAVING views > 0
 		)
 		SELECT %[2]s v.users, ROUND(v.users * 100.0 / ?, 1) AS coverage_pct, v.views,
-			ROUND(v.views * 1.0 / v.users, 1) AS views_per_user, l.avg_duration_s
-		FROM v LEFT JOIN l ON l.k = v.k ORDER BY v.users DESC, v.views DESC`
-	args := []any{p.App, p.Env, p.From, p.To, p.App, p.Env, p.From, p.To, max(activeUsers, 1)}
+			ROUND(v.views * 1.0 / v.users, 1) AS views_per_user,
+			CASE WHEN v.k IS NOT NULL THEN v.avg_duration_s END AS avg_duration_s
+		FROM v ORDER BY v.users DESC, v.views DESC`
+	args := []any{p.App, p.Env, p.From, p.To, max(activeUsers, 1)}
 	mod, err := queryTable(ctx, db, "modules", fmt.Sprintf(q, "module", "v.k AS module,"), args...)
 	if err != nil {
 		return nil, err
@@ -465,7 +469,7 @@ func moduleUsage(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 			ROUND(SUM(params ->> '$.result' = 'success') * 100.0 / NULLIF(SUM(params ->> '$.result' IS NOT NULL), 0), 1) AS success_pct
 		FROM events
 		WHERE app = ? AND env = ? AND day BETWEEN ? AND ?
-			AND params ->> '$.module' IS NOT NULL AND name NOT IN ('screen.viewed', 'screen.left')
+			AND name NOT IN ('screen.viewed', 'screen.left') AND params ->> '$.module' IS NOT NULL
 		GROUP BY 1, 2, 3 ORDER BY module, uses DESC`,
 		max(activeUsers, 1), p.App, p.Env, p.From, p.To)
 	if err != nil {

@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.7.1] — 2026-12-29
+
+### Fixed
+
+- Prevent user lists from timing out as purchase history grows. User lists and profiles now look up membership and activity by installation.
+- Reduce repeated scans when loading module and screen usage in Overview and Modules.
+
+### Upgrade
+
+Back up the database before upgrading. On first startup, SQLite migration 15 adds an index for user snapshots and replaces the user summary view. Allow extra startup time to index existing events. No configuration changes are required.
+
 ## [v1.7.0] — 2026-12-29
 
 ### Changed
@@ -143,7 +154,8 @@ Back up the database before upgrading. Migration 14 rebuilds the `v_user_summary
 - Deployment assets: multi-arch container image on GHCR, Docker Compose with Caddy, systemd unit, nginx example, release archives for linux and darwin (amd64, arm64).
 - Documentation in `docs/`, `AGENTS.md` for AI coding agents, English and Chinese READMEs.
 
-[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.7.0...HEAD
+[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.7.1...HEAD
+[v1.7.1]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.7.0...v1.7.1
 [v1.7.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.6.0...v1.7.0
 [v1.6.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.5.1...v1.6.0
 [v1.5.1]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.5.0...v1.5.1

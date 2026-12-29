@@ -321,7 +321,7 @@ func users(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 			s.device_name, s.os_version, s.last_version, s.region, s.storefront, s.is_new, s.is_paid, s.is_pro
 		FROM v_user_summary s
 		WHERE s.app = ? AND s.env = ?
-			AND EXISTS (SELECT 1 FROM daily_active d WHERE d.app = s.app AND d.env = s.env AND d.install_id = s.install_id AND d.day BETWEEN ? AND ?)
+			AND EXISTS (SELECT 1 FROM daily_active d INDEXED BY idx_daily_active_install WHERE d.app = s.app AND d.env = s.env AND d.install_id = s.install_id AND d.day BETWEEN ? AND ?)
 		ORDER BY `+order, p.App, p.Env, p.From, p.To)
 	if err != nil {
 		return nil, err
