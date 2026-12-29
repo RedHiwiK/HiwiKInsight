@@ -515,7 +515,7 @@ export interface Column<T> {
 }
 
 export function DataTable<T>({
-  columns, data, rowKey, onRowClick, defaultSort, empty, maxRows, rowPriority,
+  columns, data, rowKey, onRowClick, defaultSort, empty, maxRows,
 }: {
   columns: Column<T>[]
   data: T[]
@@ -524,20 +524,13 @@ export function DataTable<T>({
   defaultSort?: { key: string; desc: boolean }
   empty?: ReactNode
   maxRows?: number
-  rowPriority?: (row: T) => number
 }) {
   const [sort, setSort] = useState(defaultSort)
   const col = columns.find((c) => c.key === sort?.key)
   let sorted = data
   const sv = col?.sortValue
-  if (rowPriority || (sv && sort)) {
+  if (sv && sort) {
     sorted = [...data].sort((a, b) => {
-      // A descending column reverses only the metric, never the pinned order.
-      if (rowPriority) {
-        const priority = rowPriority(a) - rowPriority(b)
-        if (priority) return priority
-      }
-      if (!sv || !sort) return 0
       const x = sv(a)
       const y = sv(b)
       const r = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
@@ -567,7 +560,12 @@ export function DataTable<T>({
                 {c.sortValue ? (
                   <button
                     type="button"
-                    onClick={() => setSort((s) => ({ key: c.key, desc: s?.key === c.key ? !s.desc : true }))}
+                    title={!defaultSort && sort?.key === c.key && !sort.desc ? t('恢复默认顺序', 'Restore default order') : undefined}
+                    onClick={() => setSort((s) => {
+                      if (s?.key !== c.key) return { key: c.key, desc: true }
+                      if (!defaultSort && !s.desc) return undefined
+                      return { key: c.key, desc: !s.desc }
+                    })}
                     className={clsx('inline-flex items-center gap-1 transition-ui hover:text-text-2', sort?.key === c.key && 'text-text-2')}
                   >
                     {c.title}

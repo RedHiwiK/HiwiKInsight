@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import clsx from 'clsx'
-import { ChevronRight, Pin } from 'lucide-react'
+import { ChevronRight } from 'lucide-react'
 import type { AppMeta } from '../api'
 import { fmtInt } from '../format'
-import { t, usePrefs } from '../prefs'
+import { t } from '../prefs'
 import { ActivityDialog, ActivitySearch, matchesApp } from './ActivityDialog'
 import { AppIcon } from './AppIcon'
 import { Card, DeltaBadge, EmptyState } from './ui'
@@ -50,7 +50,6 @@ export function ActivityRanking({ activity, timeline, groups }: Ranking & {
 }
 
 function RankingList({ activity, timeline, expanded }: Ranking & { expanded?: boolean }) {
-  const { pinnedApps } = usePrefs()
   const [query, setQuery] = useState('')
   const matches = activity.filter(({ app }) => matchesApp(app, query))
   const previousLabel = timeline.days ? timeline.previous : t('昨日同期', 'Yesterday')
@@ -79,7 +78,6 @@ function RankingList({ activity, timeline, expanded }: Ranking & { expanded?: bo
           <span className="flex min-w-0 items-center gap-2 text-left text-body font-medium text-text" title={app.name}>
             <AppIcon app={app} size={expanded ? 30 : 26} />
             <span className={expanded ? 'min-w-0 py-2 wrap-anywhere' : 'truncate'}>{app.name}</span>
-            {pinnedApps.includes(app.bundle) && <Pin size={12} fill="currentColor" className="shrink-0 text-primary" aria-label={t('已置顶', 'Pinned')} />}
           </span>
           <span className="text-text-3"><span className="sr-only">{previousLabel} </span>{fmtInt(previous)}</span>
           <span className={current ? 'text-body font-semibold text-text' : 'text-text-3'}><span className="sr-only">{timeline.current} </span>{fmtInt(current)}</span>

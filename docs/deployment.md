@@ -115,7 +115,7 @@ If App Store Connect and the dashboard are enabled, the server can fetch icons f
 All state is in `data_dir`:
 
 - `hiwikinsight.db` (and, while the server runs, `hiwikinsight.db-wal` and `hiwikinsight.db-shm`)
-- `app-order/` (personal app order for each dashboard account, created on first save)
+- `app-order/` (personal display order and followed apps for each dashboard account, including the `v2/` subdirectory)
 - `app-icons/` (optional cache, rebuilt from App Store Connect)
 - `session.key` (optional to back up; losing it only signs everyone out)
 
@@ -138,7 +138,7 @@ The database runs in WAL mode, so the main file alone is not a consistent copy w
 
 2. **Copy while stopped**: stop the server (which checkpoints and closes the database), then copy the whole `data_dir`, including any `-wal` file.
 
-An online SQLite backup covers the database only. Copy `app-order/` separately to retain personal app order. To restore, stop the server, replace `hiwikinsight.db` (removing stale `-wal`/`-shm` files), restore the preference directory if needed, and restart the server.
+An online SQLite backup covers the database only. Copy the entire `app-order/` directory separately to retain display order and followed apps. To restore, stop the server, replace `hiwikinsight.db` (removing stale `-wal`/`-shm` files), restore the preference directory if needed, and restart the server.
 
 The `sqlite3` CLI can open and back up the database, but queries on views that use HiwiKInsight's SQL functions (for example `v_user_summary`, which uses `local_date()`) fail there; use `insight sql` for queries.
 
@@ -147,7 +147,7 @@ The `sqlite3` CLI can open and back up the database, but queries on views that u
 1. Back up the database, configuration and dashboard preferences. Read [CHANGELOG.md](../CHANGELOG.md) and validate the configuration with the new binary’s `check-config` before restarting. Check other processes sharing this file before adding optional keys.
 2. Docker: `docker compose pull && docker compose up -d`. Binary: replace `/usr/local/bin/hiwikinsight` and `insight`, then `sudo systemctl restart hiwikinsight`.
 3. Schema migrations run automatically at startup, in order, each in a transaction, tracked with `PRAGMA user_version`. They are append-only, so upgrading from any earlier version is supported. Downgrading to a binary that does not know the newer migrations is not supported; restore the backup instead.
-4. When rolling back to a binary with the same schema, restore its configuration too. Older versions reject unknown keys such as `apps[].dashboard_name` and `dashboard.pinned_apps`.
+4. When rolling back to a binary with the same schema, restore its configuration too. Older versions reject unknown keys such as `apps[].dashboard_name`, `dashboard.app_order`, `dashboard.followed_apps` and `dashboard.pinned_apps`.
 
 On shutdown (SIGINT/SIGTERM) the server stops accepting requests and flushes queued events before exiting.
 

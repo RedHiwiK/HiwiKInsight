@@ -3,11 +3,11 @@ import { useState } from 'react'
 import clsx from 'clsx'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery, keepPreviousData } from '@tanstack/react-query'
-import { Calendar, CloudDownload, Pin } from 'lucide-react'
+import { Calendar, CloudDownload } from 'lucide-react'
 import { api, num, rows, type Cell } from '../api'
-import { paletteSlots, productName, slotColor, useMeta } from '../data'
+import { paletteSlots, productName, slotColor, useMeta, useOrderedApps } from '../data'
 import { addDays, countryName, fmtInt, fmtLongDay, fmtMoney, fmtMoneyAxis, fmtMonth, fmtPct, delta, moneyBasis } from '../format'
-import { baseCurrency, pinRank, t, usePrefs } from '../prefs'
+import { baseCurrency, t, useAppOrder, usePrefs } from '../prefs'
 import { AppIcon } from '../components/AppIcon'
 import { DateRangePopover, Page, portfolioItem } from '../components/Layout'
 import {
@@ -50,35 +50,30 @@ const fmtMonthLong = (m: string) => fmtLongDay(m.slice(0, 7))
 
 function AppIdentity({ bundle, name, compact }: { bundle: string; name: string; compact?: boolean }) {
   const { apps } = useMeta()
-  const { pinnedApps } = usePrefs()
   const app = apps.find((a) => a.bundle === bundle) ?? { name, color: 'purple' }
   return (
     <span className={clsx('flex shrink-0 items-center', compact ? 'gap-2' : 'h-12 gap-2.5 text-body font-medium')}>
       <AppIcon app={app} size={compact ? 20 : 28} />
       <span className={clsx('truncate', compact ? 'w-16 text-text-2' : 'max-w-28 sm:max-w-52')} title={name}>{name}</span>
-      {!compact && pinnedApps.includes(bundle) && (
-        <span className="inline-flex text-primary" title={t('已置顶', 'Pinned')}>
-          <Pin size={13} fill="currentColor" aria-hidden />
-          <span className="sr-only">{t('已置顶', 'Pinned')}</span>
-        </span>
-      )}
     </span>
   )
 }
 
-function useAppTable(nameOf: (bundle: string) => string) {
-  const { pinnedApps } = usePrefs()
-  const appColumn: Column<Row> = {
+function appIdentityColumn(nameOf: (bundle: string) => string): Column<Row> {
+  return {
     key: 'app', title: 'App', render: (r) => (
       <AppIdentity bundle={String(r.bundle_id)} name={nameOf(String(r.bundle_id))} />
     ),
   }
-  const rowPriority = (r: Row) => pinRank(pinnedApps, String(r.bundle_id))
-  return { appColumn, rowPriority }
 }
 
 export function PortfolioPage() {
   const meta = useMeta()
+  const { order } = useAppOrder()
+  const appRank = new Map(useOrderedApps().map((app, index) => [app.bundle, index]))
+  const rank = (bundle: string) => appRank.get(bundle) ?? appRank.size
+  const appRows = (data: Parameters<typeof rows>[0]) => rows<Row>(data, 'apps')
+    .sort((a, b) => rank(String(a.bundle_id)) - rank(String(b.bundle_id)))
   const navigate = useNavigate()
   const [sp, setSp] = useSearchParams()
   // Range: today (default, real-time view), or for the trend, revenue mix and countries week / month / year (last 7 days / 30 days / 12 months) or custom dates
@@ -108,7 +103,7 @@ export function PortfolioPage() {
     refetchInterval: 60_000,
   })
   const todayPeriod = rows(tq.data, 'period')[0]
-  const todayApps = rows<Row>(tq.data, 'apps')
+  const todayApps = appRows(tq.data)
   const todayFeed = rows<Row>(tq.data, 'feed')
 
   const status = rows(q.data, 'status')[0]
@@ -116,7 +111,7 @@ export function PortfolioPage() {
   const kpi = new Map(rows<{ key: string; current: Cell; previous: Cell }>(q.data, 'kpis').map((r) => [r.key, r]))
   const k = (key: string) => kpi.get(key) ?? { current: null, previous: null }
   const period = rows(q.data, 'period')[0]
-  const apps = rows<Row>(q.data, 'apps')
+  const apps = appRows(q.data)
   const trend = rows<Row>(q.data, 'trend')
   const byDay = period?.granularity === 'day'
   const reportDay = String(period?.through_day ?? meta.today)
@@ -131,13 +126,13 @@ export function PortfolioPage() {
   })
   const storeSynced = rows(sq.data, 'status')[0]?.synced === true
   const storeWin = rows(sq.data, 'window')[0]
-  const storeApps = rows<Row>(sq.data, 'apps')
+  const storeApps = appRows(sq.data)
 
   // App colors and names: palette slots from meta; bundles not in meta take the remaining slots; names prefer the dashboard app name
   const bundles = [...new Set([...apps.map((a) => String(a.bundle_id)), ...meta.apps.map((a) => a.bundle), ...feed.map((f) => String(f.bundle_id)),
     ...todayApps.map((a) => String(a.bundle_id))])]
     .filter(Boolean)
-    .sort((a, b) => a.localeCompare(b))
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
   const appOf = (b: string) => meta.apps.find((a) => a.bundle === b)
   const freeSlots = paletteSlots.filter((s) => !meta.apps.some((a) => a.color === s))
   const others = bundles.filter((b) => !appOf(b))
@@ -185,7 +180,7 @@ export function PortfolioPage() {
     : t('到手收入、下载与商店转化', 'Proceeds, downloads and store conversion')
   const kinds = kindMeta()
 
-  const { appColumn, rowPriority } = useAppTable(nameOf)
+  const appColumn = appIdentityColumn(nameOf)
   const maxCvr = Math.max(...storeApps.map((a) => num(a.cvr)), 0.1)
   const storeColumns: Column<Row>[] = [
     appColumn,
@@ -275,14 +270,14 @@ export function PortfolioPage() {
       }
     >
       {isToday ? (
-        tq.isPending ? (
+        tq.isPending || order.isPending ? (
           <div className="skeleton h-[420px] w-full" />
         ) : tq.error ? (
           <QueryState loading={false} error={tq.error} onRetry={() => tq.refetch()}>{null}</QueryState>
         ) : (
           <TodayView data={tq.data} apps={todayApps} feed={todayFeed} nameOf={nameOf} keyOf={keyOf} productOf={productOf} />
         )
-      ) : q.isPending ? (
+      ) : q.isPending || order.isPending ? (
         <div className="skeleton h-[420px] w-full" />
       ) : q.error ? (
         <QueryState loading={false} error={q.error} onRetry={() => q.refetch()}>{null}</QueryState>
@@ -332,8 +327,6 @@ export function PortfolioPage() {
               columns={columns}
               data={apps}
               rowKey={(r) => String(r.bundle_id)}
-              rowPriority={rowPriority}
-              defaultSort={{ key: '12m', desc: true }}
               onRowClick={(r) => {
                 const key = keyOf(String(r.bundle_id))
                 if (key && r.analytics) navigate(`/overview?app=${key}`)
@@ -387,8 +380,6 @@ export function PortfolioPage() {
                 columns={storeColumns}
                 data={storeApps}
                 rowKey={(r) => String(r.bundle_id)}
-                rowPriority={rowPriority}
-                defaultSort={{ key: 'imp', desc: true }}
                 onRowClick={(r) => {
                   const key = keyOf(String(r.bundle_id))
                   if (key) navigate(`/acquisition?app=${key}`)
@@ -490,11 +481,10 @@ function TodayView({ data, apps, feed, nameOf, keyOf, productOf }: {
   }
   const hourLabel = (v: string) => `${v.padStart(2, '0')}:00`
 
-  const { appColumn, rowPriority } = useAppTable(nameOf)
   const { absoluteChange, setAbsoluteChange } = usePrefs()
   const compareGross = apps.some((r) => num(r.prev_gross) !== 0 || (absoluteChange && num(r.gross) !== 0))
   const columns: Column<Row>[] = [
-    appColumn,
+    appIdentityColumn(nameOf),
     ...(['active_users', 'new_users', 'sessions'] as const).map((f): Column<Row> => ({
       key: f, align: 'right', sortValue: (r) => num(r[f]),
       title: f === 'active_users' ? t('活跃用户', 'Active users') : f === 'new_users' ? t('真新增', 'New users') : t('会话', 'Sessions'),
@@ -563,8 +553,6 @@ function TodayView({ data, apps, feed, nameOf, keyOf, productOf }: {
           columns={columns}
           data={apps}
           rowKey={(r) => String(r.bundle_id)}
-          rowPriority={rowPriority}
-          defaultSort={{ key: 'active_users', desc: true }}
           onRowClick={(r) => {
             const key = keyOf(String(r.bundle_id))
             if (key && r.analytics) navigate(`/overview?app=${key}`)

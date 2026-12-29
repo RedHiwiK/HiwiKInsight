@@ -47,7 +47,7 @@ curl -s -H "Authorization: Bearer demo-token" "http://localhost:8080/v1/query/me
 - **购买归因**：SDK 把一个 UUID 作为 StoreKit 的 `appAccountToken` 传入；Apple 通知到达时，HiwiKInsight 就知道是哪个付费墙、哪个商品、哪个版本、安装第几天促成了这笔购买。
 - **App Store Connect 同步**：销售报表（扣除佣金后的到手收入、下载、退款；最多 365 天日报和 36 个月月报的历史）与分析报表（按来源和国家的曝光、产品页浏览、首次下载）。
 - **内置指标口径固定**，涵盖 DAU/WAU/MAU 与粘性、活跃天数分布、真新用户留存、新增/回访/回流/流失、模块与页面使用、付费墙漏斗、收入归因、设备/系统/地区分布、会话、用户分层、事件趋势、错误、跨 App 用户活跃、商店经营和商店转化漏斗。见 [docs/metrics.md](docs/metrics.md)。
-- **Web 看板**支持跨 App 对比商店经营和用户活跃，在设置中置顶常看的 App，点进单个 App 查看详情。支持中英文、浅色和深色模式、展示币种切换、bcrypt 密码登录。
+- **Web 看板**支持跨 App 对比商店经营和用户活跃，点进单个 App 查看详情。可在设置中调整所有 App 的展示顺序，也可单独关注部分 App，筛选查看它们的活跃数据。支持中英文、浅色和深色模式、展示币种切换、bcrypt 密码登录。
 - **邮件报告与告警**：日报、周报；购买失败、付费相关错误、新错误或突增错误、App Store Connect 报表停更、App 停止上报等告警。
 - **面向 AI 的查询层**：`describe` 语义层（表、视图、口径、事件字典、指标）；指标、SQL、单用户接口；`insight` CLI；内置 MCP 服务（`insight mcp`）；Claude Code Skill。全部只读。
 - **运维简单**，一个静态二进制或容器，一份 YAML 配置，一个存放 SQLite 数据库和看板偏好的数据目录。

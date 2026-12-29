@@ -52,9 +52,11 @@ export function clearLegacyPins() {
   }
 }
 
-export function pinRank(pins: string[], bundle: string) {
-  const index = pins.indexOf(bundle)
-  return index < 0 ? pins.length : index
+// Metadata and preferences refresh separately. Keep newly configured apps visible
+// in catalog order until the account response includes them.
+export function orderApps<T extends { bundle: string }>(apps: T[], order: string[]): T[] {
+  const rank = new Map(order.map((bundle, i) => [bundle, i]))
+  return [...apps].sort((a, b) => (rank.get(a.bundle) ?? order.length) - (rank.get(b.bundle) ?? order.length))
 }
 
 let lang: Lang = initialLang()
@@ -170,7 +172,6 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
 
 export function usePrefs() {
   const p = useContext(PrefsContext)
-  const { order } = useAppOrder()
   if (!p) throw new Error('PrefsProvider missing')
-  return { ...p, pinnedApps: order.data?.pinned_apps ?? [] }
+  return p
 }

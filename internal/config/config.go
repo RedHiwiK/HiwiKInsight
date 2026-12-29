@@ -82,7 +82,11 @@ type App struct {
 type Dashboard struct {
 	// Enabled serves the web dashboard under /dashboard.
 	Enabled *bool `yaml:"enabled"`
-	// PinnedApps lists app keys in the default dashboard order before account overrides.
+	// AppOrder lists the app keys to display first, followed by the remaining apps in config order.
+	AppOrder []string `yaml:"app_order"`
+	// FollowedApps selects app keys for the Following filter independently of display order.
+	FollowedApps []string `yaml:"followed_apps"`
+	// PinnedApps supplies defaults for either list when omitted by an older configuration.
 	PinnedApps []string `yaml:"pinned_apps"`
 	// Users who can sign in. Create a hash with `hiwikinsight hash-password`.
 	Users []User `yaml:"users"`
@@ -441,14 +445,23 @@ func (c *Config) validate() error {
 			errs = append(errs, fmt.Sprintf("apps[%d] (%s): unknown color %q", i, a.Key, a.Color))
 		}
 	}
-	pinned := make(map[string]bool)
-	for i, key := range c.Dashboard.PinnedApps {
-		if !keys[key] {
-			errs = append(errs, fmt.Sprintf("dashboard.pinned_apps[%d]: unknown app key %q", i, key))
-		} else if pinned[key] {
-			errs = append(errs, fmt.Sprintf("dashboard.pinned_apps[%d]: duplicate app key %q", i, key))
+	for _, list := range []struct {
+		field string
+		apps  []string
+	}{
+		{"app_order", c.Dashboard.AppOrder},
+		{"followed_apps", c.Dashboard.FollowedApps},
+		{"pinned_apps", c.Dashboard.PinnedApps},
+	} {
+		seen := make(map[string]bool)
+		for i, key := range list.apps {
+			if !keys[key] {
+				errs = append(errs, fmt.Sprintf("dashboard.%s[%d]: unknown app key %q", list.field, i, key))
+			} else if seen[key] {
+				errs = append(errs, fmt.Sprintf("dashboard.%s[%d]: duplicate app key %q", list.field, i, key))
+			}
+			seen[key] = true
 		}
-		pinned[key] = true
 	}
 	for i, u := range c.Dashboard.Users {
 		if u.Username == "" || !strings.HasPrefix(u.PasswordHash, "$2") {

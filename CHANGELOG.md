@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.7.0] — 2026-12-29
+
+### Changed
+
+- Arrange every app in Settings. Drag the handle, tap it to move one place, or use the arrow keys. The picker, cross-app tables and activity charts use the saved order.
+- Follow apps independently to filter User activity. The filtered view preserves the relative order. Dashboard lists show no follow indicators.
+- Click a metric header to sort the entire table descending, ascending, then back to the saved order.
+- Set independent defaults with `dashboard.app_order` and `dashboard.followed_apps`.
+
+### Upgrade
+
+Existing configurations work unchanged. Previous pins become the initial order prefix and followed set. SQLite stays at schema 14. Back up the entire `data_dir/app-order/` directory alongside SQLite. New saves use `app-order/v2/` and keep the original files intact. For rollback, use the previous configuration and the previous preferences. Older versions cannot read the new settings.
+
 ## [v1.6.0] — 2026-12-29
 
 ### Added
@@ -130,7 +143,8 @@ Back up the database before upgrading. Migration 14 rebuilds the `v_user_summary
 - Deployment assets: multi-arch container image on GHCR, Docker Compose with Caddy, systemd unit, nginx example, release archives for linux and darwin (amd64, arm64).
 - Documentation in `docs/`, `AGENTS.md` for AI coding agents, English and Chinese READMEs.
 
-[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.7.0...HEAD
+[v1.7.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.6.0...v1.7.0
 [v1.6.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.5.1...v1.6.0
 [v1.5.1]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.5.0...v1.5.1
 [v1.5.0]: https://github.com/RedHiwiK/HiwiKInsight/compare/v1.4.1...v1.5.0

@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import clsx from 'clsx'
-import { Check, Pin, SlidersHorizontal } from 'lucide-react'
+import { Check, SlidersHorizontal } from 'lucide-react'
 import type { AppMeta } from '../api'
 import { paletteSlots } from '../data'
 import { fmtInt } from '../format'
-import { t, usePrefs } from '../prefs'
+import { t } from '../prefs'
 import { ActivityDialog, ActivitySearch, matchesApp } from './ActivityDialog'
 import { AppIcon } from './AppIcon'
 import { EmptyState } from './ui'
@@ -31,7 +31,6 @@ export function ActivityComparison(options: Options) {
 }
 
 function ComparisonPicker({ activity, selected, defaults, onApply, onClose }: Options & { onClose: () => void }) {
-  const { pinnedApps } = usePrefs()
   const [query, setQuery] = useState('')
   const [draft, setDraft] = useState(selected)
   const keys = draft ?? defaults
@@ -70,7 +69,6 @@ function ComparisonPicker({ activity, selected, defaults, onApply, onClose }: Op
               className="flex min-h-12 w-full scroll-mt-24 items-center gap-2.5 border-t border-border text-left enabled:hover:bg-fill disabled:opacity-50">
               <AppIcon app={app} />
               <span className="min-w-0 truncate font-medium">{app.name}</span>
-              {pinnedApps.includes(app.bundle) && <Pin size={12} aria-label={t('已置顶', 'Pinned')} fill="currentColor" className="shrink-0 text-primary" />}
               <span className="num ml-auto text-small text-text-2">{fmtInt(current)}</span>
               <span aria-hidden className={clsx('flex size-5 shrink-0 items-center justify-center rounded-full',
                 checked ? 'bg-primary text-on-primary' : 'border border-border-strong')}>

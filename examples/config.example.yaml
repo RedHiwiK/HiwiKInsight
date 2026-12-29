@@ -95,8 +95,11 @@ apps:
 dashboard:
   # Serve the web dashboard under /dashboard.
   enabled: true
-  # Pin app keys in this order until a dashboard user saves a personal order.
-  # pinned_apps: [ledgerly, pawprint]
+  # Remaining apps follow in config order. Use app keys in both lists.
+  # app_order: [ledgerly, pawprint]
+  # Following an app only includes it in the Following filter.
+  # followed_apps: [trailmark, pawprint]
+  # Legacy pinned_apps supplies either default if that list is omitted.
   # Who can sign in. Create a hash with: hiwikinsight hash-password
   users:
     - username: admin

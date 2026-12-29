@@ -44,7 +44,7 @@ prints the effective settings and fails on errors. Validation is strict:
 - `timezone` must be a valid IANA zone; `language` must be `en` or `zh`; `currency` must be three letters; `commission_rate` must be in `[0, 1)`; `reports.hour` must be 0 to 23.
 - `apps[].key` must match `^[a-z0-9][a-z0-9_-]{0,63}$` and be unique; `apps[].bundle_id` is required and unique; `apps[].color` must be one of the palette names.
 - Every `dashboard.users[]` entry needs a `username` and a bcrypt `password_hash` (starting with `$2`).
-- Every entry in `dashboard.pinned_apps` must match a configured app key and appear only once.
+- Each of `dashboard.app_order`, `dashboard.followed_apps` and the legacy `dashboard.pinned_apps` accepts only unique, configured app keys.
 - `check-config` also checks that every catalog file exists.
 - The server additionally refuses to start when `dashboard.insecure_no_auth` is true and `listen` is not a loopback address.
 
@@ -98,7 +98,9 @@ Events for an app key that is not listed are rejected with HTTP 400. App Store n
 | Field | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | bool | `true` | Serve the dashboard under `/dashboard/` (and redirect `/` there) |
-| `pinned_apps` | list of app keys | empty | Default pins in display order, e.g. `[ledgerly, pawprint]`. The query API and CLI keep their existing default app. |
+| `app_order` | list of app keys | config order | Display these apps first in the given order, then list remaining apps in config order. The query API and CLI keep their existing default app. |
+| `followed_apps` | list of app keys | empty | Include these apps in the Following filter. Following an app leaves its position unchanged. |
+| `pinned_apps` | list of app keys | empty | Legacy fallback for either list when omitted. An explicit `[]` overrides this fallback. |
 | `users` | list | empty | Users who can sign in: `{username, password_hash}`. Create a hash with `hiwikinsight hash-password` (minimum 8 characters) |
 | `session_ttl` | Go duration | `720h` (30 days) | How long a sign-in lasts, e.g. `720h`, `24h`, `30m` |
 | `insecure_no_auth` | bool | `false` | Disable sign-in entirely. Only allowed when `listen` is a loopback address such as `127.0.0.1:8080` |
@@ -107,13 +109,20 @@ Removing a user from the config invalidates that user's sessions at the next req
 
 ### App order
 
-In **Settings → App order**, pin apps and move them up or down. Pinned apps appear first in the app picker, Store performance tables and User activity list. Column sorting applies to the remaining rows. Saving a personal order overrides the deployment defaults across browsers, even when you unpin every app. Resetting the order restores the current `dashboard.pinned_apps` defaults.
+In **Settings → App order & following**, move any app to set its default position in the picker and cross-app lists. Follow apps to view their combined activity. Resetting the order preserves the followed apps. Each preference applies across browsers for the signed-in account. Newly configured apps appear after a saved order in config order. Removed apps disappear from both lists.
 
-The server stores one private file per username under `data_dir/app-order/`. Back up this directory to retain account preferences. The loopback mode `insecure_no_auth` uses its own file, separate from any signed-in account.
+Back up the entire `data_dir/app-order/` directory. The server reads each account’s existing pin list as both the initial order prefix and the initial set of followed apps. New saves use per-account files in the `v2/` subdirectory, leaving the original files available for rollback. Older servers read only the original files and require the original configuration. The loopback mode `insecure_no_auth` uses a separate file.
 
-The dashboard reads and saves the signed-in account's order using `GET` and `PUT /v1/admin/app-order`. Both return `pinned_apps` as an ordered array of bundle IDs, `customized` to indicate a personal override, and an opaque `account` value. Query tokens grant no access to these preferences.
+### Preference API
 
-For each `PUT`, send the `account` value from the order being edited in the `X-App-Order-Account` header. Use `Content-Type: application/json` with `{"pinned_apps":["com.example.ledgerly"]}` to replace the order, `{"pinned_apps":[]}` to unpin all, or `{"reset":true}` to follow the deployment defaults. A missing or mismatched header returns HTTP 409 without saving. This can happen after a server restart or a sign-in change in another tab. Reload the order and let the user review it before making another edit.
+Both `GET` and `PUT /v1/admin/app-order` return the full `app_order`, the `followed_apps` subset, separate `order_customized` and `follows_customized` flags, and an opaque `account` value. Both lists use **bundle IDs**. Only a dashboard session can access these preferences when sign-in is enabled.
+
+Send each `PUT` with `Content-Type: application/json` and the returned `account` value in `X-App-Order-Account`. A missing or mismatched account marker returns HTTP 409 without saving. This can happen after a server restart or a sign-in change in another tab. Reload the preferences before editing again.
+
+- Send `app_order` with every configured bundle ID exactly once to change the order.
+- Send `followed_apps` with any unique subset, including `[]` to unfollow all apps. Sending both lists in one request updates them together. Omitting a list preserves it.
+- Send `{"reset_order":true}` or `{"reset_follows":true}` alone to restore the corresponding deployment default.
+- Legacy clients can still send `pinned_apps` alone to set both the order prefix and the followed apps, or `{"reset":true}` to restore both defaults. Responses include `pinned_apps` for the followed apps and `customized` for a personal override of either list.
 
 ## `query`
 
