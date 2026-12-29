@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/RedHiwiK/HiwiKInsight/internal/store"
 )
 
 const sampleReport = "Provider\tProvider Country\tSKU\tDeveloper\tTitle\tVersion\tProduct Type Identifier\tUnits\tDeveloper Proceeds\tBegin Date\tEnd Date\tCustomer Currency\tCountry Code\tCurrency of Proceeds\tApple Identifier\tCustomer Price\tPromo Code\tParent Identifier\tSubscription\tPeriod\n" +
@@ -99,6 +102,11 @@ func TestClientRequests(t *testing.T) {
 			http.Error(w, `{"errors":[{"status":"410","code":"GONE_ERROR"}]}`, http.StatusGone)
 		case r.URL.Path == "/v1/salesReports":
 			http.NotFound(w, r)
+		case r.URL.Path == "/v1/apps":
+			w.Write([]byte(`{"data":[` +
+				`{"id":"1","attributes":{"bundleId":"com.example.live","sku":"LIVE","name":"Live","subscriptionStatusUrl":"https://example.com/v1/appstore/notifications"}},` +
+				`{"id":"2","attributes":{"bundleId":"com.example.quiet","sku":"QUIET","name":"Quiet","subscriptionStatusUrl":""}}` +
+				`]}`))
 		default:
 			http.Error(w, "unexpected", 500)
 		}
@@ -119,6 +127,10 @@ func TestClientRequests(t *testing.T) {
 	}
 	if _, err := c.Sales("MONTHLY", "2024-01"); err != ErrGone {
 		t.Errorf("expired month err = %v, want ErrGone", err)
+	}
+	apps, err := c.Apps()
+	if err != nil || len(apps) != 2 || !apps[0].Notified || apps[1].Notified {
+		t.Errorf("Apps = %+v, %v", apps, err)
 	}
 }
 
@@ -157,5 +169,49 @@ func TestAggregateFunnel(t *testing.T) {
 	d := AggregateFunnel(ReportDownloads, rows)[FunnelKey{"2026-09-22", "1", "search", "CN"}]
 	if d == nil || d.FirstDownloads != 6 || d.Redownloads != 2 {
 		t.Errorf("downloads = %+v", d)
+	}
+}
+
+func TestSalesMessage(t *testing.T) {
+	p := func(v float64) *float64 { return &v }
+	recs := []store.SalesRecord{
+		{BundleID: "com.example.quiet", Title: "Unlock", Category: "iap", Units: 2, ProceedsPerUnit: 8.49, Proceeds: p(121.0), CustomerPrice: 9.99, CustomerCurrency: "EUR", Country: "NL"},
+		{BundleID: "com.example.quiet", Title: "Unlock", Category: "iap", Units: -2, ProceedsPerUnit: 8.49, Proceeds: p(-121.0), CustomerPrice: 9.99, CustomerCurrency: "EUR", Country: "DE"},
+		{BundleID: "com.example.quiet", Title: "Quiet", Category: "download", Units: 3},
+		{BundleID: "com.example.quiet", Title: "Pro", Category: "subscription", Units: 1, ProceedsPerUnit: 0}, // free trial
+		{BundleID: "com.example.live", Title: "Pro", Category: "subscription", Units: 1, ProceedsPerUnit: 1.49, Proceeds: p(10.6)},
+	}
+	names := map[string]string{"com.example.quiet": "Quiet", "com.example.live": "Live"}
+	live := map[string]bool{"com.example.live": true}
+	subject, body, ok := salesMessage("2026-11-09", recs, names, live, "CNY")
+	if !ok || !strings.Contains(subject, "2026-11-09") || !strings.Contains(subject, "2 sales, 2 refunds") {
+		t.Fatalf("subject %q ok %v", subject, ok)
+	}
+	lines := strings.Split(body, "\n")
+	if len(lines) != 2 ||
+		!strings.Contains(lines[0], "NL") || !strings.Contains(lines[0], "€19.98") || !strings.Contains(lines[0], "×2") ||
+		!strings.Contains(lines[1], "DE") || !strings.Contains(lines[1], "€19.98") || !strings.Contains(lines[1], "×2") || strings.Contains(lines[1], "×-2") ||
+		strings.Contains(body, "Live") {
+		t.Fatalf("body %q", body)
+	}
+	if subj, _, ok := salesMessage("2026-11-09", recs[1:2], names, live, "CNY"); !ok || strings.Contains(subj, "0 sales") || !strings.Contains(subj, "2 refunds") {
+		t.Fatalf("refund-only subject %q ok %v", subj, ok)
+	}
+	if _, _, ok := salesMessage("2026-11-09", recs[2:], names, live, "CNY"); ok {
+		t.Fatal("downloads, free trials and apps with live notifications are not news")
+	}
+}
+
+func TestSyncStatusMessages(t *testing.T) {
+	_, body := syncFailedMessage(&apiError{Status: 403, Body: `{"errors":[{"code":"FORBIDDEN.REQUIRED_AGREEMENTS_MISSING_OR_EXPIRED"}]}`})
+	if !strings.Contains(body, "developer.apple.com/account") || strings.Contains(body, "FORBIDDEN") {
+		t.Fatalf("agreement body %q", body)
+	}
+	if _, body := syncFailedMessage(errors.New("dial tcp: i/o timeout")); !strings.Contains(body, "i/o timeout") {
+		t.Fatalf("other body %q", body)
+	}
+	subj, body := syncRecoveredMessage(3)
+	if !strings.Contains(subj, "recovered") || !strings.Contains(body, "3 reports") {
+		t.Fatalf("recovered %q / %q", subj, body)
 	}
 }
