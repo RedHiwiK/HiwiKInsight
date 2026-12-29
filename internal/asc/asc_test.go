@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/RedHiwiK/HiwiKInsight/internal/store"
 )
 
 const sampleReport = "Provider\tProvider Country\tSKU\tDeveloper\tTitle\tVersion\tProduct Type Identifier\tUnits\tDeveloper Proceeds\tBegin Date\tEnd Date\tCustomer Currency\tCountry Code\tCurrency of Proceeds\tApple Identifier\tCustomer Price\tPromo Code\tParent Identifier\tSubscription\tPeriod\n" +
@@ -157,5 +159,78 @@ func TestAggregateFunnel(t *testing.T) {
 	d := AggregateFunnel(ReportDownloads, rows)[FunnelKey{"2026-09-22", "1", "search", "CN"}]
 	if d == nil || d.FirstDownloads != 6 || d.Redownloads != 2 {
 		t.Errorf("downloads = %+v", d)
+	}
+}
+
+func TestSyncAnalyticsIncomplete(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disc := "Date\tApp Name\tApp Apple Identifier\tEvent\tPage Type\tSource Type\tEngagement Type\tDevice\tPlatform Version\tTerritory\tCounts\tUnique Counts\n" +
+		"2026-09-22\tPartial\t2\tImpression\tProduct page\tApp Store search\t\tiPhone\tiOS 26\tCN\t10\t8\n"
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/v1/apps":
+			w.Write([]byte(`{"data":[` +
+				`{"id":"1","attributes":{"bundleId":"com.example.ok","sku":"OK","name":"OK"}},` +
+				`{"id":"2","attributes":{"bundleId":"com.example.partial","sku":"PARTIAL","name":"Partial"}},` +
+				`{"id":"3","attributes":{"bundleId":"com.example.fail","sku":"FAIL","name":"Fail"}}` +
+				`]}`))
+		case r.Method == "GET" && r.URL.Path == "/v1/apps/1/analyticsReportRequests":
+			w.Write([]byte(`{"data":[` +
+				`{"id":"req-1","attributes":{"accessType":"ONGOING","stoppedDueToInactivity":false}},` +
+				`{"id":"req-1s","attributes":{"accessType":"ONE_TIME_SNAPSHOT","stoppedDueToInactivity":false}}` +
+				`]}`))
+		case r.Method == "GET" && r.URL.Path == "/v1/apps/2/analyticsReportRequests":
+			w.Write([]byte(`{"data":[{"id":"req-2","attributes":{"accessType":"ONGOING","stoppedDueToInactivity":false}}]}`))
+		case r.Method == "GET" && r.URL.Path == "/v1/apps/3/analyticsReportRequests":
+			http.Error(w, `{"errors":[{"code":"INTERNAL_ERROR"}]}`, http.StatusInternalServerError)
+		case r.Method == "POST" && r.URL.Path == "/v1/analyticsReportRequests":
+			http.Error(w, `{"errors":[{"code":"FORBIDDEN"}]}`, http.StatusForbidden)
+		case r.Method == "GET" && (r.URL.Path == "/v1/analyticsReportRequests/req-1/reports" || r.URL.Path == "/v1/analyticsReportRequests/req-1s/reports"):
+			w.Write([]byte(`{"data":[]}`))
+		case r.Method == "GET" && r.URL.Path == "/v1/analyticsReportRequests/req-2/reports":
+			w.Write([]byte(`{"data":[{"id":"rep-2","attributes":{"name":"` + ReportDiscovery + `"}}]}`))
+		case r.Method == "GET" && r.URL.Path == "/v1/analyticsReports/rep-2/instances":
+			w.Write([]byte(`{"data":[{"id":"inst-2","attributes":{"processingDate":"2026-09-22"}}]}`))
+		case r.Method == "GET" && r.URL.Path == "/v1/analyticsReportInstances/inst-2/segments":
+			w.Write([]byte(`{"data":[{"attributes":{"url":"` + srv.URL + `/seg/inst-2"}}]}`))
+		case r.Method == "GET" && r.URL.Path == "/seg/inst-2":
+			w.Write(gz(disc))
+		default:
+			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path, http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	c := &Client{cfg: Config{KeyID: "KID", IssuerID: "issuer"}, key: key, http: srv.Client(), base: srv.URL}
+	n, err := NewSyncer(c, st, nil).SyncAnalytics()
+	if n != 1 {
+		t.Fatalf("instances = %d, want 1 (err: %v)", n, err)
+	}
+	if err == nil {
+		t.Fatal("SyncAnalytics error = nil, want incomplete sync error")
+	}
+	msg := err.Error()
+	for _, want := range []string{"2 of 3 apps failed", "com.example.partial", "create ONE_TIME_SNAPSHOT request", "com.example.fail"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("error %q missing %q", msg, want)
+		}
+	}
+	if strings.Contains(msg, "com.example.ok") {
+		t.Errorf("error %q unexpectedly mentions healthy app", msg)
+	}
+	done, err := st.AnalyticsInstanceIDs()
+	if err != nil || !done["inst-2"] {
+		t.Fatalf("stored instances = %+v, err = %v", done, err)
 	}
 }
