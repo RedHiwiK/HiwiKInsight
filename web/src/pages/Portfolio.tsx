@@ -548,7 +548,7 @@ function TodayView({ data, apps, feed, nameOf, keyOf, productOf }: {
           rowKey={(r) => String(r.bundle_id)}
           onRowClick={(r) => {
             const key = keyOf(String(r.bundle_id))
-            if (key) navigate(`${r.analytics ? '/overview' : '/acquisition'}?app=${key}`)
+            if (key) navigate(`${r.analytics ? '/overview' : '/revenue'}?app=${key}`)
           }}
         />
       </Card>

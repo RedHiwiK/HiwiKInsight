@@ -102,7 +102,7 @@ export function GlobalOverview() {
     enabled: !followingOnly || followed.length > 0,
     refetchInterval: live ? 60_000 : false,
   })
-  const listed = new Set(rows(query.data, 'apps').filter((r) => r.analytics).map((r) => String(r.bundle_id)))
+  const listed = new Set(rows(query.data, 'apps').filter((r) => r.app).map((r) => String(r.bundle_id)))
   const followedListed = followed.filter((app) => listed.has(app.bundle))
   const period = rows(query.data, 'period')[0]
   // A rolling range becomes a completed period at midnight in the server's reporting zone.
@@ -148,7 +148,8 @@ export function GlobalOverview() {
           hint={t('无法按当前时刻对比。请缩短日期范围，或将结束日期选在昨天及以前。',
             'A same-time comparison needs raw events. Shorten the range or choose an end date before today.')} /></Card>
       ) : (
-        <QueryState loading={query.isPending || order.isPending} error={query.error} onRetry={() => query.refetch()} empty={!(followingOnly ? followedListed.length : listed.size)}>
+        <QueryState loading={query.isPending || order.isPending} error={query.error} onRetry={() => query.refetch()} empty={!(followingOnly ? followedListed.length : listed.size)}
+          emptyHint={followingOnly && t('关注的 App 在这段时间没有埋点数据', 'The followed apps sent no events in this period')}>
           {query.data && period && <ActivitySummary key={today ? 'today' : 'daily'} data={query.data} apps={scopedApps} followingOnly={followingOnly}
             timeline={{ days, asOf, hour: num(period.hour), current, previous, detailRange }} />}
         </QueryState>
@@ -164,9 +165,9 @@ function ActivitySummary({ data, apps, followingOnly, timeline }: {
   const { absoluteChange } = usePrefs()
   const { apps: catalog } = useMeta()
   const keys = new Set(apps.map((app) => app.key))
-  const selected = rows(data, 'apps').filter((r) => r.analytics && keys.has(String(r.app)))
+  const selected = rows(data, 'apps').filter((r) => keys.has(String(r.app)))
   const sum = (key: string) => selected.reduce((total, r) => total + num(r[key]), 0)
-  const byKey = new Map(selected.map((r) => [r.app, r]))
+  const byKey = new Map(selected.filter((r) => r.analytics).map((r) => [r.app, r]))
   const points = activityPoints(data, timeline.days)
   const activity = apps.flatMap((app) => {
     const row = byKey.get(app.key)
@@ -199,11 +200,15 @@ function ActivitySummary({ data, apps, followingOnly, timeline }: {
         {kpi('sales', t('付费成交', 'Paid sales'),
           t('App Store 通知中售价大于零的成交笔数，包含续订。', 'Paid transactions in App Store notifications, including renewals.'), t('笔', ''))}
       </div>
-      <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(350px,1fr)]">
-        <AppTrends key={followingOnly ? 'following' : 'all'} activity={activity} active={active} timeline={timeline} followingOnly={followingOnly} />
-        <ActivityRanking activity={activity} timeline={timeline} groups={trendGroups(catalog, active, active.slice(0, 7))} />
-      </div>
-      <OverallComparison activity={activity} timeline={timeline} />
+      {activity.length > 0 && (
+        <>
+          <div className="grid gap-4 sm:gap-5 lg:grid-cols-[minmax(0,2fr)_minmax(350px,1fr)]">
+            <AppTrends key={followingOnly ? 'following' : 'all'} activity={activity} active={active} timeline={timeline} followingOnly={followingOnly} />
+            <ActivityRanking activity={activity} timeline={timeline} groups={trendGroups(catalog, active, active.slice(0, 7))} />
+          </div>
+          <OverallComparison activity={activity} timeline={timeline} />
+        </>
+      )}
     </>
   )
 }
