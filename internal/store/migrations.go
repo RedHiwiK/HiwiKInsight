@@ -607,6 +607,19 @@ SELECT
 	) AS is_pro
 FROM installs i LEFT JOIN device_models m ON m.identifier = i.device;
 `,
+	// v16: usage of each app as Apple counts it, for apps without the SDK
+	`
+-- App usage by week and month (analytics reports), only from people who share analytics with developers
+CREATE TABLE IF NOT EXISTS asc_app_usage (
+	granularity TEXT NOT NULL,    -- WEEKLY / MONTHLY
+	date        TEXT NOT NULL,    -- first day of the week or month
+	bundle_id   TEXT NOT NULL,
+	sessions    INTEGER NOT NULL,
+	devices     INTEGER NOT NULL, -- summed across versions, countries and sources, the same device may be counted more than once
+	duration_s  INTEGER NOT NULL,
+	PRIMARY KEY (granularity, date, bundle_id)
+);
+`,
 }
 
 func migrate(db *sql.DB) error {

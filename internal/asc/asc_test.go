@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/RedHiwiK/HiwiKInsight/internal/store"
 )
 
 const sampleReport = "Provider\tProvider Country\tSKU\tDeveloper\tTitle\tVersion\tProduct Type Identifier\tUnits\tDeveloper Proceeds\tBegin Date\tEnd Date\tCustomer Currency\tCountry Code\tCurrency of Proceeds\tApple Identifier\tCustomer Price\tPromo Code\tParent Identifier\tSubscription\tPeriod\n" +
@@ -172,5 +174,19 @@ func TestAggregateFunnel(t *testing.T) {
 	d := AggregateFunnel(ReportDownloads, rows)[FunnelKey{"2026-09-22", "1", "search", "CN"}]
 	if d == nil || d.FirstDownloads != 6 || d.Redownloads != 2 {
 		t.Errorf("downloads = %+v", d)
+	}
+}
+
+func TestAggregateUsage(t *testing.T) {
+	rows, err := ParseTSV([]byte("Date\tApp Name\tApp Apple Identifier\tApp Version\tDevice\tPlatform Version\tSource Type\tPage Type\tApp Download Date\tTerritory\tSessions\tTotal Session Duration\tUnique Devices\n" +
+		"2026-12-14\tA\t1\t1.13.0\tiPhone\tiOS 27.2\tApp Store search\t\t2026-11-21\tPL\t3\t120\t1\n" +
+		"2026-12-14\tA\t1\t1.14.0\tiPhone\tiOS 27.2\tWeb referrer\t\t\tCA\t2\t60\t2\n" +
+		"2026-12-14\tB\t2\t1.0\tiPhone\tiOS 27.2\tWeb referrer\t\t\tCA\t9\t9\t9\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := store.UsageRecord{Granularity: "WEEKLY", Date: "2026-12-14", BundleID: "a.app", Sessions: 5, Devices: 3, DurationS: 180}
+	if got := AggregateUsage("1", "a.app", "WEEKLY", rows); len(got) != 1 || got[0] != want {
+		t.Errorf("usage = %+v, want %+v", got, want)
 	}
 }
