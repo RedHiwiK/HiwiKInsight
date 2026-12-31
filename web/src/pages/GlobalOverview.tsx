@@ -101,6 +101,8 @@ export function GlobalOverview() {
     enabled: !followingOnly || followed.length > 0,
     refetchInterval: live ? 60_000 : false,
   })
+  const listed = new Set(rows(query.data, 'apps').filter((r) => r.analytics).map((r) => String(r.bundle_id)))
+  const followedListed = followed.filter((app) => listed.has(app.bundle))
   const period = rows(query.data, 'period')[0]
   // A rolling range becomes a completed period at midnight in the server's reporting zone.
   const rolledOver = live && !!period && (today ? String(period.day) > f.today : period.now_local === '24:00')
@@ -122,8 +124,8 @@ export function GlobalOverview() {
           <Segmented
             ariaLabel={t('App 范围', 'App scope')} value={followingOnly ? 'following' : 'all'}
             options={[
-              { value: 'all', label: t('全部 App', 'All apps') + ' · ' + (query.data ? rows(query.data, 'apps').filter((r) => r.analytics).length : '–') },
-              { value: 'following', label: t('已关注', 'Following') + ' · ' + (order.data ? followed.length : '–') },
+              { value: 'all', label: t('全部 App', 'All apps') + ' · ' + (query.data ? listed.size : '–') },
+              { value: 'following', label: t('已关注', 'Following') + ' · ' + (order.data && (query.data || !followed.length) ? followedListed.length : '–') },
             ]}
             onChange={(scope) => f.set({ scope: scope === 'following' ? scope : null })}
           />
@@ -145,7 +147,7 @@ export function GlobalOverview() {
           hint={t('无法按当前时刻对比。请缩短日期范围，或将结束日期选在昨天及以前。',
             'A same-time comparison needs raw events. Shorten the range or choose an end date before today.')} /></Card>
       ) : (
-        <QueryState loading={query.isPending || order.isPending} error={query.error} onRetry={() => query.refetch()} empty={!apps.length}>
+        <QueryState loading={query.isPending || order.isPending} error={query.error} onRetry={() => query.refetch()} empty={!(followingOnly ? followedListed.length : listed.size)}>
           {query.data && period && <ActivitySummary key={today ? 'today' : 'daily'} data={query.data} apps={scopedApps} followingOnly={followingOnly}
             timeline={{ days, asOf, hour: num(period.hour), current, previous, detailRange }} />}
         </QueryState>
