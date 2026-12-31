@@ -43,6 +43,10 @@ func NewSyncer(c *Client, st *store.Store, fx converter) *Syncer {
 // Loop syncs once at startup (the first run backfills history: about 400 requests and a few minutes), then every 6 hours.
 func (s *Syncer) Loop() {
 	for {
+		// On failure the last known list stays; sales reports do not depend on it
+		if err := s.SyncOnSale(); err != nil {
+			slog.Error("asc on-sale apps sync failed", "error", err)
+		}
 		start := time.Now()
 		n, err := s.SyncOnce()
 		if err != nil {
@@ -61,20 +65,28 @@ func (s *Syncer) Loop() {
 	}
 }
 
+// SyncOnSale stores the apps currently on the App Store.
+func (s *Syncer) SyncOnSale() error {
+	apps, err := s.client.OnSale()
+	if err != nil {
+		return err
+	}
+	rows := make([]store.ASCApp, 0, len(apps))
+	for _, a := range apps {
+		rows = append(rows, store.ASCApp{AppleID: a.ID, BundleID: a.BundleID, SKU: a.SKU, Name: a.Name})
+	}
+	return s.store.ReplaceASCApps(rows)
+}
+
 // SyncOnce fetches all missing daily / monthly reports and returns the number of reports stored.
 func (s *Syncer) SyncOnce() (int, error) {
 	apps, err := s.client.Apps()
 	if err != nil {
 		return 0, err
 	}
-	var rows []store.ASCApp
 	bySKU, byID := map[string]string{}, map[string]string{}
 	for _, a := range apps {
-		rows = append(rows, store.ASCApp{AppleID: a.ID, BundleID: a.BundleID, SKU: a.SKU, Name: a.Name})
 		bySKU[a.SKU], byID[a.ID] = a.BundleID, a.BundleID
-	}
-	if err := s.store.UpsertASCApps(rows); err != nil {
-		return 0, err
 	}
 	resolve := func(r SalesRow) string {
 		if r.ParentSKU != "" && r.ParentSKU != " " {
