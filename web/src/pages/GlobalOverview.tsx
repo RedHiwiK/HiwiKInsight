@@ -122,7 +122,7 @@ export function GlobalOverview() {
           <Segmented
             ariaLabel={t('App 范围', 'App scope')} value={followingOnly ? 'following' : 'all'}
             options={[
-              { value: 'all', label: t('全部 App', 'All apps') + ' · ' + apps.length },
+              { value: 'all', label: t('全部 App', 'All apps') + ' · ' + (query.data ? rows(query.data, 'apps').filter((r) => r.analytics).length : '–') },
               { value: 'following', label: t('已关注', 'Following') + ' · ' + (order.data ? followed.length : '–') },
             ]}
             onChange={(scope) => f.set({ scope: scope === 'following' ? scope : null })}
