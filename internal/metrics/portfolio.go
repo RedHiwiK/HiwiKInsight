@@ -19,7 +19,7 @@ import (
 
 func init() {
 	defs = append(defs,
-		Def{"portfolio", "Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed", portfolio},
+		Def{"portfolio", "Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison of the apps currently on the App Store (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed", portfolio},
 	)
 }
 
@@ -178,7 +178,7 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 	}
 
 	// ---- per-app comparison ----
-	apps, err := portfolioApps(ctx, db, p, thisMonth, day, lastMonth, lastMonthSameDay)
+	apps, err := portfolioApps(ctx, db, p, thisMonth, day, lastMonth, lastMonthSameDay, last12)
 	if err != nil {
 		return nil, err
 	}
@@ -252,8 +252,9 @@ func fillDays(t Table, from, to string) Table {
 	return out
 }
 
-// portfolioApps returns one row per app (apps in the account ∪ apps sending analytics).
-func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, lastMonth, lastMonthSameDay string) (Table, error) {
+// portfolioApps returns one row per app currently on the App Store. Shares are of total12, the
+// proceeds of every app over the last 12 months.
+func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, lastMonth, lastMonthSameDay string, total12 float64) (Table, error) {
 	type row struct {
 		bundle, name, key                string
 		mtd, prevSame, lastMonth, last12 float64
@@ -262,12 +263,6 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 		analytics                        bool
 	}
 	rows := map[string]*row{}
-	get := func(bundle string) *row {
-		if rows[bundle] == nil {
-			rows[bundle] = &row{bundle: bundle}
-		}
-		return rows[bundle]
-	}
 	r, err := db.QueryContext(ctx, `SELECT bundle_id, name FROM asc_apps`)
 	if err != nil {
 		return Table{}, err
@@ -275,11 +270,13 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 	for r.Next() {
 		var b, n string
 		r.Scan(&b, &n)
-		get(b).name = n
+		rows[b] = &row{bundle: b, name: n}
 	}
 	r.Close()
 	for key, bundle := range p.Apps {
-		get(bundle).key = key
+		if x := rows[bundle]; x != nil {
+			x.key = key
+		}
 	}
 
 	scan := func(q string, args []any, fn func(x *row, v1, v2 float64)) error {
@@ -294,8 +291,8 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 			if err := rs.Scan(&b, &v1, &v2); err != nil {
 				return err
 			}
-			if b != "" {
-				fn(get(b), v1, v2)
+			if x := rows[b]; x != nil {
+				fn(x, v1, v2)
 			}
 		}
 		return rs.Err()
@@ -322,8 +319,12 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 	if today == "" {
 		today = day
 	}
+	sdk, err := SDKApps(ctx, db)
+	if err != nil {
+		return Table{}, err
+	}
 	for _, x := range rows {
-		if x.key == "" {
+		if !sdk[x.key] {
 			continue
 		}
 		var mau, fresh int
@@ -337,18 +338,9 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 				AND local_date(first_seen) > ?`, x.key, addDays(today, -30)).Scan(&fresh); err != nil {
 			return Table{}, err
 		}
-		var seen int
-		db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM installs WHERE app = ? AND env = 'production')`, x.key).Scan(&seen)
-		x.analytics = seen > 0
-		if x.analytics {
-			x.mau, x.newUsers = mau, fresh
-		}
+		x.analytics, x.mau, x.newUsers = true, mau, fresh
 	}
 
-	var total12 float64
-	for _, x := range rows {
-		total12 += x.last12
-	}
 	list := make([]*row, 0, len(rows))
 	for _, x := range rows {
 		list = append(list, x)
@@ -360,7 +352,7 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 		return list[i].bundle < list[j].bundle
 	})
 	t := Table{Name: "apps", Columns: []string{"bundle_id", "app", "asc_name", "mtd_proceeds", "prev_same_proceeds", "last_month_proceeds",
-		"last_12m_proceeds", "share_12m_pct", "mtd_downloads", "prev_same_downloads", "mau_30d", "new_users_30d", "analytics"}}
+		"last_12m_proceeds", "share_12m_pct", "mtd_downloads", "prev_same_downloads", "mau_30d", "new_users_30d", "analytics"}, Rows: [][]any{}}
 	for _, x := range list {
 		share := any(nil)
 		if total12 > 0 {

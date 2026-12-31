@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/RedHiwiK/HiwiKInsight/internal/store"
 )
 
 const sampleReport = "Provider\tProvider Country\tSKU\tDeveloper\tTitle\tVersion\tProduct Type Identifier\tUnits\tDeveloper Proceeds\tBegin Date\tEnd Date\tCustomer Currency\tCountry Code\tCurrency of Proceeds\tApple Identifier\tCustomer Price\tPromo Code\tParent Identifier\tSubscription\tPeriod\n" +
@@ -69,6 +71,16 @@ func TestClientRequests(t *testing.T) {
 	os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0o600)
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/lookup" { // public API: must not receive the token
+			if r.Header.Get("Authorization") != "" || r.URL.Query().Get("id") != "1,2" {
+				http.Error(w, "bad lookup", 400)
+			} else if r.URL.Query().Get("country") == "jp" {
+				w.Write([]byte(`{"resultCount":1,"results":[{"trackId":1}]}`))
+			} else {
+				w.Write([]byte(`{"resultCount":0,"results":[]}`))
+			}
+			return
+		}
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		parts := strings.Split(tok, ".")
 		if len(parts) != 3 {
@@ -99,6 +111,8 @@ func TestClientRequests(t *testing.T) {
 			http.Error(w, `{"errors":[{"status":"410","code":"GONE_ERROR"}]}`, http.StatusGone)
 		case r.URL.Path == "/v1/salesReports":
 			http.NotFound(w, r)
+		case r.URL.Path == "/v1/apps":
+			w.Write([]byte(`{"data":[{"id":"1","attributes":{"bundleId":"on.app"}},{"id":"2","attributes":{"bundleId":"draft.app"}}]}`))
 		default:
 			http.Error(w, "unexpected", 500)
 		}
@@ -109,7 +123,7 @@ func TestClientRequests(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c.base = srv.URL
+	c.base, c.shop = srv.URL, srv.URL
 	rows, err := c.Sales("DAILY", "2026-09-20")
 	if err != nil || len(rows) != 3 {
 		t.Fatalf("Sales = %d rows, %v", len(rows), err)
@@ -119,6 +133,9 @@ func TestClientRequests(t *testing.T) {
 	}
 	if _, err := c.Sales("MONTHLY", "2024-01"); err != ErrGone {
 		t.Errorf("expired month err = %v, want ErrGone", err)
+	}
+	if apps, err := c.OnSale(); err != nil || len(apps) != 1 || apps[0].BundleID != "on.app" {
+		t.Errorf("OnSale = %v, %v, want on.app only", apps, err)
 	}
 }
 
@@ -157,5 +174,19 @@ func TestAggregateFunnel(t *testing.T) {
 	d := AggregateFunnel(ReportDownloads, rows)[FunnelKey{"2026-09-22", "1", "search", "CN"}]
 	if d == nil || d.FirstDownloads != 6 || d.Redownloads != 2 {
 		t.Errorf("downloads = %+v", d)
+	}
+}
+
+func TestAggregateUsage(t *testing.T) {
+	rows, err := ParseTSV([]byte("Date\tApp Name\tApp Apple Identifier\tApp Version\tDevice\tPlatform Version\tSource Type\tPage Type\tApp Download Date\tTerritory\tSessions\tTotal Session Duration\tUnique Devices\n" +
+		"2026-12-14\tA\t1\t1.13.0\tiPhone\tiOS 27.2\tApp Store search\t\t2026-11-21\tPL\t3\t120\t1\n" +
+		"2026-12-14\tA\t1\t1.14.0\tiPhone\tiOS 27.2\tWeb referrer\t\t\tCA\t2\t60\t2\n" +
+		"2026-12-14\tB\t2\t1.0\tiPhone\tiOS 27.2\tWeb referrer\t\t\tCA\t9\t9\t9\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := store.UsageRecord{Granularity: "WEEKLY", Date: "2026-12-14", BundleID: "a.app", Sessions: 5, Devices: 3, DurationS: 180}
+	if got := AggregateUsage("1", "a.app", "WEEKLY", rows); len(got) != 1 || got[0] != want {
+		t.Errorf("usage = %+v, want %+v", got, want)
 	}
 }

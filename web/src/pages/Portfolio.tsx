@@ -8,7 +8,8 @@ import { api, num, rows, type Cell } from '../api'
 import { paletteSlots, productName, slotColor, useMeta, useOrderedApps } from '../data'
 import { addDays, countryName, fmtInt, fmtLongDay, fmtMoney, fmtMoneyAxis, fmtMonth, fmtPct, delta, moneyBasis } from '../format'
 import { baseCurrency, t, useAppOrder, usePrefs } from '../prefs'
-import { AppIcon } from '../components/AppIcon'
+import { AppIdentity } from '../components/AppIdentity'
+import { AppleApps, useAppleApps } from '../components/AppleApps'
 import { DateRangePopover, Page, portfolioItem } from '../components/Layout'
 import {
   Badge, BarList, Card, DataTable, DeltaBadge, Dot, EmptyState, Grid, InlineBar, KpiCard, KpiRow, QueryState, Segmented,
@@ -47,17 +48,6 @@ function eventBadge(type: string, subtype: string): { label: string; tone: Tone 
 
 const monthAxis = (m: string) => fmtMonth(Number(m.slice(5)))
 const fmtMonthLong = (m: string) => fmtLongDay(m.slice(0, 7))
-
-function AppIdentity({ bundle, name, compact }: { bundle: string; name: string; compact?: boolean }) {
-  const { apps } = useMeta()
-  const app = apps.find((a) => a.bundle === bundle) ?? { name, color: 'purple' }
-  return (
-    <span className={clsx('flex shrink-0 items-center', compact ? 'gap-2' : 'h-12 gap-2.5 text-body font-medium')}>
-      <AppIcon app={app} size={compact ? 20 : 28} />
-      <span className={clsx('truncate', compact ? 'w-16 text-text-2' : 'max-w-28 sm:max-w-52')} title={name}>{name}</span>
-    </span>
-  )
-}
 
 function appIdentityColumn(nameOf: (bundle: string) => string): Column<Row> {
   return {
@@ -118,6 +108,8 @@ export function PortfolioPage() {
   const reportMonth = String(period?.this_month ?? reportDay.slice(0, 7))
   const mtdDaily = rows<Row>(q.data, 'daily').filter((d) => String(d.day).startsWith(`${reportMonth}-`))
   const feed = rows<Row>(q.data, 'feed')
+  const apple = useAppleApps()
+  const appleOf = (r: Row) => apple.apps.find((a) => a.bundle_id === r.bundle_id)
   // Store conversion: analytics reports, fixed to the last 28 days ending on the latest report day
   const sq = useQuery({
     queryKey: ['store_funnel', 'all', meta.today],
@@ -130,6 +122,7 @@ export function PortfolioPage() {
 
   // App colors and names: palette slots from meta; bundles not in meta take the remaining slots; names prefer the dashboard app name
   const bundles = [...new Set([...apps.map((a) => String(a.bundle_id)), ...meta.apps.map((a) => a.bundle), ...feed.map((f) => String(f.bundle_id)),
+    ...trend.map((m) => String(m.bundle_id)), ...storeApps.map((a) => String(a.bundle_id)),
     ...todayApps.map((a) => String(a.bundle_id))])]
     .filter(Boolean)
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))
@@ -228,9 +221,9 @@ export function PortfolioPage() {
         </span>
       ),
     },
-    { key: 'mau', title: t('月活', 'MAU'), align: 'right', render: (r) => (r.analytics ? fmtInt(r.mau_30d) : <span className="text-text-3">—</span>) },
-    { key: 'new', title: t('30 天新增', 'New (30d)'), align: 'right', render: (r) => (r.analytics ? fmtInt(r.new_users_30d) : <span className="text-text-3">—</span>) },
-    { key: 'sdk', title: t('埋点', 'Analytics'), render: (r) => (r.analytics ? <Badge tone="success">{t('已接入', 'Enabled')}</Badge> : <Badge>{t('未接入', 'Not set up')}</Badge>) },
+    { key: 'mau', title: t('月活', 'MAU'), align: 'right', render: (r) => (r.analytics ? fmtInt(r.mau_30d) : <span className="text-text-2">{fmtInt(appleOf(r)?.month_devices)}</span>) },
+    { key: 'new', title: t('30 天新增', 'New (30d)'), align: 'right', render: (r) => (r.analytics ? fmtInt(r.new_users_30d) : <span className="text-text-2">{fmtInt(appleOf(r)?.downloads_30d)}</span>) },
+    { key: 'sdk', title: t('埋点', 'Analytics'), render: (r) => (r.analytics ? <Badge tone="success">{t('已接入', 'Enabled')}</Badge> : <Badge>{t('Apple 统计', 'Apple')}</Badge>) },
   ]
 
   return (
@@ -322,14 +315,14 @@ export function PortfolioPage() {
             ) : <EmptyState />}
           </Card>
 
-          <Card title={t('App 对比', 'App comparison')} info={t('本月至今与上月同期比较；月活、新增来自自建埋点（近 30 天，正式环境）', 'Month to date vs. same period last month; MAU and new users come from in-house analytics (last 30 days, production)')}>
+          <Card title={t('App 对比', 'App comparison')} info={t('只列 App Store 在售的 App；本月至今与上月同期比较；月活、新增来自自建埋点（近 30 天，正式环境）。标「Apple 统计」的没有接入埋点：月活是 Apple 最近一份月报里的设备数，只含同意共享分析数据的用户，新增是近 30 天的首次下载', 'Only apps currently on the App Store. Month to date vs. same period last month; MAU and new users come from in-house analytics (last 30 days, production). Apps marked Apple do not send events: their MAU is the number of devices in Apple\'s newest monthly report, only people who share analytics, and new users are first downloads in the last 30 days')}>
             <DataTable
               columns={columns}
               data={apps}
               rowKey={(r) => String(r.bundle_id)}
               onRowClick={(r) => {
                 const key = keyOf(String(r.bundle_id))
-                if (key && r.analytics) navigate(`/overview?app=${key}`)
+                if (key) navigate(`${r.analytics ? '/overview' : '/acquisition'}?app=${key}`)
               }}
             />
           </Card>
@@ -555,10 +548,11 @@ function TodayView({ data, apps, feed, nameOf, keyOf, productOf }: {
           rowKey={(r) => String(r.bundle_id)}
           onRowClick={(r) => {
             const key = keyOf(String(r.bundle_id))
-            if (key && r.analytics) navigate(`/overview?app=${key}`)
+            if (key) navigate(`${r.analytics ? '/overview' : '/revenue'}?app=${key}`)
           }}
         />
       </Card>
+      <AppleApps />
 
       <Grid>
         <Card span={7} title={t('每小时活跃', 'Active users by hour')}
