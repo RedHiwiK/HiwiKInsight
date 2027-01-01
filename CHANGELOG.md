@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [v1.8.0] — 2027-01-01
+
+### Added
+
+- Store performance adds an **All** date range (`range=all`) covering every recorded month from complete daily reports with monthly fallback.
+- Single-app dashboard pages and query metrics support `range=all` (`--range all` in `insight`), automatically resolving each metric's earliest recorded day without hitting the 400-day range cap. User activity (`global_activity`) continues to require explicit comparable windows.
+- Store performance KPI cards and the App comparison table now follow the selected date range (week, month, year, all or custom) with equal-length prior-period comparisons when complete historical coverage exists. Existing `portfolio` KPI keys and `apps` columns remain intact for backward compatibility.
+
+### Changed
+
+- Charts spanning multiple years automatically show years in tooltips and include years on X-axis labels whenever dates or months can repeat.
+- Single-app Revenue aggregates into monthly bars when spanning more than 92 days; Retention defaults to weekly cohorts and Events defaults to monthly granularity in All-time view.
+- Rolling 7-day and 30-day active user calculations use a sliding window for faster multi-year queries.
+
+### Upgrade
+
+Existing configurations work unchanged. The SQLite schema stays at version 15. Back up the database before upgrading.
+
 ## [v1.7.1] — 2026-12-29
 
 ### Fixed

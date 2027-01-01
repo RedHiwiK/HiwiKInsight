@@ -238,19 +238,20 @@ function FilterBar({ hideEnv }: { hideEnv?: boolean }) {
         onChange={(v) => f.set({ app: v })}
       />
       {!hideEnv && <Segmented<Env> value={f.env} options={envOptions()} onChange={(v) => f.set({ env: v === 'production' ? null : v })} ariaLabel={t('环境', 'Environment')} />}
-      <DateRangeControl value={f.range} from={f.from} to={f.to} max={f.today}
+      <DateRangeControl includeAll value={f.range} from={f.from} to={f.to} max={f.today}
         onPreset={(v) => f.set({ range: v === '28' ? null : v, from: null, to: null })}
         onApply={(from, to) => f.set({ from, to, range: null })} />
     </div>
   )
 }
 
-export function DateRangeControl({ value, from, to, max, includeToday, onPreset, onApply }: {
+export function DateRangeControl({ value, from, to, max, includeToday, includeAll, onPreset, onApply }: {
   value: string
   from: string
   to: string
   max: string
   includeToday?: boolean
+  includeAll?: boolean
   onPreset: (value: string) => void
   onApply: (from: string, to: string) => void
 }) {
@@ -258,7 +259,7 @@ export function DateRangeControl({ value, from, to, max, includeToday, onPreset,
   const custom = value === 'custom'
   const options = [
     ...(includeToday ? [{ value: 'today', label: t('今日', 'Today') }] : []),
-    ...rangeOptions(),
+    ...rangeOptions(includeAll),
     ...(custom ? [{ value: 'custom', label: includeToday ? t('自定义', 'Custom') : `${from.slice(5)} ~ ${to.slice(5)}` }] : []),
   ]
   return (

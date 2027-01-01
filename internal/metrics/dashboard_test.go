@@ -151,3 +151,46 @@ func TestEventTrend(t *testing.T) {
 		t.Error("invalid group_by accepted")
 	}
 }
+
+func TestSingleAppRangeAll(t *testing.T) {
+	s := seed(t)
+	// Add a much earlier sale (>400 days before 2026-09-23) to verify multi-year range=all works end-to-end.
+	if _, err := s.Record(store.Event{NotificationUUID: "n-old", BundleID: "com.example.pawprint", Environment: "Production",
+		NotificationType: "ONE_TIME_CHARGE", ProductID: "pro", Storefront: "CHN", Currency: "CNY", PriceMilli: 12000,
+		Amount: func() *float64 { v := 12.0; return &v }(), RevenueSign: 1, SignedAt: ms("2025-05-01", 12)}); err != nil {
+		t.Fatal(err)
+	}
+	rev, err := Run(context.Background(), s.ReadOnly(), "revenue", Params{
+		App: "pawprint", Bundle: "com.example.pawprint", Env: "production", To: "2026-09-23", Today: "2026-09-23", All: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rev.From != "2025-05-01" || rev.To != "2026-09-23" {
+		t.Errorf("revenue range = %s..%s, want 2025-05-01..2026-09-23", rev.From, rev.To)
+	}
+	sum := table(t, rev, "summary").Rows[0]
+	if got := fmt.Sprint(sum[4]); got != "30" { // 12 + 18
+		t.Errorf("revenue net = %s, want 30", got)
+	}
+
+	ov, err := Run(context.Background(), s.ReadOnly(), "overview", Params{
+		App: "pawprint", Bundle: "com.example.pawprint", Env: "production", To: "2026-09-23", Today: "2026-09-23", All: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ov.From != "2025-05-01" {
+		t.Errorf("overview from = %s, want 2025-05-01", ov.From)
+	}
+	// All-time overview omits prior-period comparison values.
+	for _, row := range table(t, ov, "kpis").Rows {
+		if row[2] != nil {
+			t.Errorf("overview all-time kpi %v has previous %v, want nil", row[0], row[2])
+		}
+	}
+
+	if _, err := Run(context.Background(), s.ReadOnly(), "global_activity", Params{To: "2026-09-23", Today: "2026-09-23", All: true}); err == nil {
+		t.Error("global_activity accepted All=true, want error")
+	}
+}

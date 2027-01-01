@@ -84,7 +84,7 @@ export function GlobalOverview() {
   const { order } = useAppOrder()
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
-  const f = useFilters('7')
+  const f = useFilters('7', false)
   const scope = params.get('scope')
   const followingOnly = scope === 'following' || scope === 'pinned'
   const today = params.get('period') === 'today' && f.range !== 'custom'

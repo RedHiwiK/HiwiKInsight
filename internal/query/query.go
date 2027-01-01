@@ -177,7 +177,8 @@ func (h *Handler) defaultApp() string {
 func (h *Handler) params(r *http.Request) (metrics.Params, error) {
 	q := r.URL.Query()
 	today := tz.Today()
-	p := metrics.Params{App: q.Get("app"), Env: q.Get("env"), From: q.Get("from"), To: q.Get("to"), Today: today}
+	all := q.Get("range") == "all" && q.Get("from") == ""
+	p := metrics.Params{App: q.Get("app"), Env: q.Get("env"), From: q.Get("from"), To: q.Get("to"), Today: today, All: all}
 	if p.App == "" {
 		p.App = h.defaultApp()
 	}
@@ -197,16 +198,22 @@ func (h *Handler) params(r *http.Request) (metrics.Params, error) {
 		p.To = today
 	}
 	to, toErr := tz.ParseDay(p.To)
-	if p.From == "" && toErr == nil {
-		p.From = to.AddDate(0, 0, -29).Format(time.DateOnly)
-	}
-	from, fromErr := tz.ParseDay(p.From)
-	if fromErr != nil || toErr != nil || p.From > p.To {
-		return p, errors.New("from/to must be YYYY-MM-DD and from <= to")
-	}
-	// Count calendar days so a fall-back transition does not shorten the allowed range.
-	if to.After(from.AddDate(0, 0, maxDays)) {
-		return p, fmt.Errorf("range too large (max %d days)", maxDays)
+	if all {
+		if toErr != nil {
+			return p, errors.New("to must be YYYY-MM-DD")
+		}
+	} else {
+		if p.From == "" && toErr == nil {
+			p.From = to.AddDate(0, 0, -29).Format(time.DateOnly)
+		}
+		from, fromErr := tz.ParseDay(p.From)
+		if fromErr != nil || toErr != nil || p.From > p.To {
+			return p, errors.New("from/to must be YYYY-MM-DD and from <= to")
+		}
+		// Count calendar days so a fall-back transition does not shorten the allowed range.
+		if to.After(from.AddDate(0, 0, maxDays)) {
+			return p, fmt.Errorf("range too large (max %d days)", maxDays)
+		}
 	}
 	p.Limit, _ = strconv.Atoi(q.Get("limit"))
 	p.Args = map[string]string{}

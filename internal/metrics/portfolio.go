@@ -19,7 +19,7 @@ import (
 
 func init() {
 	defs = append(defs,
-		Def{"portfolio", "Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed", portfolio},
+		Def{"portfolio", "Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / all all recorded months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed", portfolio},
 	)
 }
 
@@ -57,6 +57,8 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 	}
 	var earliest sql.NullString
 	db.QueryRowContext(ctx, `SELECT MIN(month) FROM asc_sales`).Scan(&earliest)
+	var earliestDaily sql.NullString
+	db.QueryRowContext(ctx, `SELECT MIN(period) FROM asc_reports WHERE frequency = 'DAILY' AND status IN ('ok', 'empty')`).Scan(&earliestDaily)
 	status := Table{Name: "status", Columns: []string{"latest_report_day", "earliest_month", "synced"},
 		Rows: [][]any{{nullStr(latest), nullStr(earliest), latest.Valid}}}
 	if !latest.Valid {
@@ -75,11 +77,19 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		lastMonthSameDay = parseDay(thisMonth+"-01").AddDate(0, 0, -1).Format("2006-01-02")
 	}
 	year := day[:4]
-	// Range for the trend, revenue mix and country breakdown: week = last 7 days / month = last 30 days (by day,
-	// ending on the latest report day), year = last 12 months (by month, including this month, monthly basis),
+	// Range for the trend, revenue mix, country breakdown, range KPIs and per-app comparison:
+	// week = last 7 days / month = last 30 days (by day, ending on the latest report day),
+	// year = last 12 months (by month, including this month, monthly basis),
+	// all = every recorded month through this month (monthly basis),
 	// custom = from-to (daily reports, aggregated by month when longer than 92 days).
 	rng := p.arg("range")
+	if rng == "" && p.All {
+		rng = "all"
+	}
 	var rangeFrom, rangeTo, gran string
+	var prevRangeFrom, prevRangeTo string
+	var rangeBuckets int
+	var prevComplete bool
 	switch rng {
 	case "week", "month":
 		n := 7
@@ -87,18 +97,48 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 			n = 30
 		}
 		rangeFrom, rangeTo, gran = parseDay(day).AddDate(0, 0, -(n-1)).Format("2006-01-02"), day, "day"
+		rangeBuckets = n
+		prevRangeTo = parseDay(rangeFrom).AddDate(0, 0, -1).Format("2006-01-02")
+		prevRangeFrom = parseDay(prevRangeTo).AddDate(0, 0, -(n - 1)).Format("2006-01-02")
+		prevComplete = earliestDaily.Valid && earliestDaily.String <= prevRangeFrom
+	case "all":
+		rangeFrom = thisMonth
+		if earliest.Valid && earliest.String != "" && earliest.String < rangeFrom {
+			rangeFrom = earliest.String
+		}
+		rangeTo, gran = thisMonth, "month"
+		rangeBuckets = monthsDiff(rangeFrom, rangeTo) + 1
+		prevComplete = false
 	case "custom":
 		rangeFrom, rangeTo, gran = p.From, p.To, "day"
+		effTo := rangeTo
+		if effTo > day {
+			effTo = day
+		}
+		if effTo < rangeFrom {
+			effTo = rangeFrom
+		}
+		days := dayDiff(rangeFrom, effTo) + 1
 		if parseDay(p.To).Sub(parseDay(p.From)) > 91*24*time.Hour {
 			gran = "month"
+			rangeBuckets = monthsDiff(rangeFrom[:7], effTo[:7]) + 1
+		} else {
+			rangeBuckets = days
 		}
+		prevRangeTo = parseDay(rangeFrom).AddDate(0, 0, -1).Format("2006-01-02")
+		prevRangeFrom = parseDay(prevRangeTo).AddDate(0, 0, -(days - 1)).Format("2006-01-02")
+		prevComplete = earliestDaily.Valid && earliestDaily.String <= prevRangeFrom
 	default:
 		rng = "year"
 		rangeFrom, rangeTo, gran = parseDay(thisMonth+"-01").AddDate(0, -11, 0).Format("2006-01"), thisMonth, "month"
+		rangeBuckets = 12
+		prevRangeTo = parseDay(rangeFrom+"-01").AddDate(0, -1, 0).Format("2006-01")
+		prevRangeFrom = parseDay(prevRangeTo+"-01").AddDate(0, -11, 0).Format("2006-01")
+		prevComplete = earliest.Valid && earliest.String <= prevRangeFrom
 	}
-	// year filters by month on the monthly basis (complete daily reports first, monthly fallback); the others filter daily reports by day.
+	// year and all filter by month on the monthly basis (complete daily reports first, monthly fallback); the others filter daily reports by day.
 	rangeSrc, rangeWhere, bucket := salesSrc+" SELECT * FROM src", "month BETWEEN ? AND ?", "month"
-	if rng != "year" {
+	if rng != "year" && rng != "all" {
 		rangeSrc, rangeWhere, bucket = "SELECT * FROM asc_sales WHERE frequency = 'DAILY'", "period BETWEEN ? AND ?", "period"
 		if gran == "month" {
 			bucket = "month"
@@ -117,6 +157,16 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 			FROM asc_sales WHERE frequency = 'DAILY' AND period BETWEEN ? AND ?`, from, to).Scan(&proceeds, &downloads, &paid, &refunds)
 		return
 	}
+	sumRange := func(from, to string) (proceeds float64, downloads, paid, refunds float64, err error) {
+		err = db.QueryRowContext(ctx, rangeSrc+`
+			SELECT COALESCE(SUM(proceeds), 0),
+				COALESCE(SUM(CASE WHEN category = 'download' THEN units END), 0),
+				COALESCE(SUM(CASE WHEN category IN ('iap', 'subscription') AND units > 0 THEN units
+				                  WHEN category = 'download' AND proceeds_per_unit > 0 AND units > 0 THEN units END), 0),
+				COALESCE(SUM(CASE WHEN units < 0 AND proceeds_per_unit != 0 THEN -units END), 0)
+			FROM r WHERE `+rangeWhere, from, to).Scan(&proceeds, &downloads, &paid, &refunds)
+		return
+	}
 	curP, curD, curPaid, curRef, err := sumDaily(thisMonth+"-01", day)
 	if err != nil {
 		return nil, err
@@ -124,6 +174,17 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 	prevP, prevD, prevPaid, prevRef, err := sumDaily(lastMonth+"-01", lastMonthSameDay)
 	if err != nil {
 		return nil, err
+	}
+	rCurP, rCurD, rCurPaid, rCurRef, err := sumRange(rangeFrom, rangeTo)
+	if err != nil {
+		return nil, err
+	}
+	var rPrevP, rPrevD, rPrevPaid, rPrevRef float64
+	if prevComplete {
+		rPrevP, rPrevD, rPrevPaid, rPrevRef, err = sumRange(prevRangeFrom, prevRangeTo)
+		if err != nil {
+			return nil, err
+		}
 	}
 	monthTotal := func(from, to string) (float64, error) {
 		var v float64
@@ -154,6 +215,24 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		WHERE environment = 'Production' AND revenue_sign != 0 AND signed_at > ?`,
 		endOfPacificDay(day)).Scan(&live, &liveCount) // sales reports cover whole Pacific Time days
 
+	divMoney := func(v, d float64) any {
+		if d <= 0 {
+			return nil
+		}
+		return money(v / d)
+	}
+	pctFloat := func(n, d float64) any {
+		if d <= 0 {
+			return nil
+		}
+		return math.Round(n/d*1000) / 10
+	}
+	prevAny := func(v any) any {
+		if !prevComplete {
+			return nil
+		}
+		return v
+	}
 	kpis := Table{Name: "kpis", Columns: []string{"key", "current", "previous"}, Rows: [][]any{
 		{"mtd_proceeds", money(curP), money(prevP)},
 		{"last_month_proceeds", money(lastMonthTotal), nil},
@@ -164,9 +243,16 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		{"mtd_paid_units", curPaid, prevPaid},
 		{"mtd_refunds", curRef, prevRef},
 		{"live_after_report", money(live), liveCount},
+		{"range_proceeds", money(rCurP), prevAny(money(rPrevP))},
+		{"range_avg_proceeds", divMoney(rCurP, float64(rangeBuckets)), prevAny(divMoney(rPrevP, float64(rangeBuckets)))},
+		{"range_downloads", rCurD, prevAny(rPrevD)},
+		{"range_paid_units", rCurPaid, prevAny(rPrevPaid)},
+		{"range_avg_unit_proceeds", divMoney(rCurP, rCurPaid), prevAny(divMoney(rPrevP, rPrevPaid))},
+		{"range_refunds", rCurRef, prevAny(rPrevRef)},
+		{"range_refund_rate_pct", pctFloat(rCurRef, rCurPaid), prevAny(pctFloat(rPrevRef, rPrevPaid))},
 	}}
-	period := Table{Name: "period", Columns: []string{"this_month", "through_day", "last_month", "last_month_same_day", "range", "range_from", "range_to", "granularity"},
-		Rows: [][]any{{thisMonth, day, lastMonth, lastMonthSameDay, rng, rangeFrom, rangeTo, gran}}}
+	period := Table{Name: "period", Columns: []string{"this_month", "through_day", "last_month", "last_month_same_day", "range", "range_from", "range_to", "granularity", "range_buckets", "prev_complete"},
+		Rows: [][]any{{thisMonth, day, lastMonth, lastMonthSameDay, rng, rangeFrom, rangeTo, gran, rangeBuckets, prevComplete}}}
 
 	// ---- by day / month x app ----
 	trend, err := queryTable(ctx, db, "trend", rangeSrc+`
@@ -178,7 +264,7 @@ func portfolio(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 	}
 
 	// ---- per-app comparison ----
-	apps, err := portfolioApps(ctx, db, p, thisMonth, day, lastMonth, lastMonthSameDay)
+	apps, err := portfolioApps(ctx, db, p, thisMonth, day, lastMonth, lastMonthSameDay, rangeSrc, rangeWhere, rangeFrom, rangeTo, prevRangeFrom, prevRangeTo, prevComplete)
 	if err != nil {
 		return nil, err
 	}
@@ -252,14 +338,26 @@ func fillDays(t Table, from, to string) Table {
 	return out
 }
 
+// monthsDiff returns the calendar month difference between two YYYY-MM strings.
+func monthsDiff(from, to string) int {
+	a, b := parseDay(from+"-01"), parseDay(to+"-01")
+	n := (b.Year()-a.Year())*12 + int(b.Month()-a.Month())
+	if n < 0 {
+		return 0
+	}
+	return n
+}
+
 // portfolioApps returns one row per app (apps in the account ∪ apps sending analytics).
-func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, lastMonth, lastMonthSameDay string) (Table, error) {
+func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, lastMonth, lastMonthSameDay, rangeSrc, rangeWhere, rangeFrom, rangeTo, prevRangeFrom, prevRangeTo string, prevComplete bool) (Table, error) {
 	type row struct {
-		bundle, name, key                string
-		mtd, prevSame, lastMonth, last12 float64
-		dlMTD, dlPrevSame                float64
-		mau, newUsers                    any
-		analytics                        bool
+		bundle, name, key                         string
+		mtd, prevSame, lastMonth, last12, allTime float64
+		dlMTD, dlPrevSame                         float64
+		rngProc, prevRngProc                      float64
+		rngDL, prevRngDL                          float64
+		mau, newUsers                             any
+		analytics                                 bool
 	}
 	rows := map[string]*row{}
 	get := func(bundle string) *row {
@@ -316,6 +414,19 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 	if err := scan(monthSum, []any{from12, thisMonth}, func(x *row, v1, _ float64) { x.last12 = v1 }); err != nil {
 		return Table{}, err
 	}
+	if err := scan(monthSum, []any{"0000-00", "9999-99"}, func(x *row, v1, _ float64) { x.allTime = v1 }); err != nil {
+		return Table{}, err
+	}
+	rangeAppSum := rangeSrc + ` SELECT bundle_id, COALESCE(SUM(proceeds), 0), COALESCE(SUM(CASE WHEN category = 'download' THEN units END), 0)
+		FROM r WHERE ` + rangeWhere + ` GROUP BY bundle_id`
+	if err := scan(rangeAppSum, []any{rangeFrom, rangeTo}, func(x *row, v1, v2 float64) { x.rngProc, x.rngDL = v1, v2 }); err != nil {
+		return Table{}, err
+	}
+	if prevComplete {
+		if err := scan(rangeAppSum, []any{prevRangeFrom, prevRangeTo}, func(x *row, v1, v2 float64) { x.prevRngProc, x.prevRngDL = v1, v2 }); err != nil {
+			return Table{}, err
+		}
+	}
 
 	// Analytics: MAU over the last 30 days and truly new users (production).
 	today := p.Today
@@ -345,9 +456,11 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 		}
 	}
 
-	var total12 float64
+	var total12, totalAll, totalRange float64
 	for _, x := range rows {
 		total12 += x.last12
+		totalAll += x.allTime
+		totalRange += x.rngProc
 	}
 	list := make([]*row, 0, len(rows))
 	for _, x := range rows {
@@ -360,14 +473,28 @@ func portfolioApps(ctx context.Context, db *sql.DB, p Params, thisMonth, day, la
 		return list[i].bundle < list[j].bundle
 	})
 	t := Table{Name: "apps", Columns: []string{"bundle_id", "app", "asc_name", "mtd_proceeds", "prev_same_proceeds", "last_month_proceeds",
-		"last_12m_proceeds", "share_12m_pct", "mtd_downloads", "prev_same_downloads", "mau_30d", "new_users_30d", "analytics"}}
+		"last_12m_proceeds", "share_12m_pct", "mtd_downloads", "prev_same_downloads", "mau_30d", "new_users_30d", "analytics",
+		"all_time_proceeds", "share_all_pct", "range_proceeds", "prev_range_proceeds", "share_range_pct", "range_downloads", "prev_range_downloads"}}
 	for _, x := range list {
 		share := any(nil)
 		if total12 > 0 {
 			share = math.Round(x.last12/total12*1000) / 10
 		}
+		shareAll := any(nil)
+		if totalAll > 0 {
+			shareAll = math.Round(x.allTime/totalAll*1000) / 10
+		}
+		shareRange := any(nil)
+		if totalRange > 0 {
+			shareRange = math.Round(x.rngProc/totalRange*1000) / 10
+		}
+		var prevRngP, prevRngD any
+		if prevComplete {
+			prevRngP, prevRngD = money(x.prevRngProc), x.prevRngDL
+		}
 		t.Rows = append(t.Rows, []any{x.bundle, x.key, x.name, money(x.mtd), money(x.prevSame), money(x.lastMonth), money(x.last12), share,
-			x.dlMTD, x.dlPrevSame, x.mau, x.newUsers, x.analytics})
+			x.dlMTD, x.dlPrevSame, x.mau, x.newUsers, x.analytics, money(x.allTime), shareAll,
+			money(x.rngProc), prevRngP, shareRange, x.rngDL, prevRngD})
 	}
 	return t, nil
 }

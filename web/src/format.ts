@@ -85,11 +85,16 @@ export function fmtWeekday(d: string): string {
   return (getLang() === 'en' ? weekdaysEn : weekdays)[parseDay(d).getDay()]
 }
 
-/** Axis label: 9/23; monthly granularity: 2026-09 -> 9月 / Sep */
-export function fmtAxisDay(d: string): string {
-  if (/^\d{4}-\d{2}$/.test(d)) return fmtMonth(Number(d.slice(5)))
+/** Axis label: 9/23 (or 26/9/23 when withYear); monthly granularity: 2026-09 -> 9月 / Sep (or 26年9月 / Sep '26) */
+export function fmtAxisDay(d: string, withYear = false): string {
+  if (/^\d{4}-\d{2}$/.test(d)) {
+    const mo = Number(d.slice(5))
+    if (!withYear) return fmtMonth(mo)
+    const yr = d.slice(2, 4)
+    return getLang() === 'en' ? `${fmtMonth(mo)} '${yr}` : `${yr}年${mo}月`
+  }
   const t = parseDay(d)
-  return `${t.getMonth() + 1}/${t.getDate()}`
+  return withYear ? `${String(t.getFullYear()).slice(2)}/${t.getMonth() + 1}/${t.getDate()}` : `${t.getMonth() + 1}/${t.getDate()}`
 }
 
 /** Short month name: 9月 / Sep */
@@ -97,13 +102,19 @@ export function fmtMonth(m: number): string {
   return getLang() === 'en' ? monthsEn[m - 1] : `${m}月`
 }
 
-/** Tooltip title: 9月23日 周三 / Wed, Sep 23 */
-export function fmtLongDay(d: string): string {
+/** Tooltip title: 9月23日 周三 / Wed, Sep 23 (includes year when withYear or for YYYY-MM) */
+export function fmtLongDay(d: string, withYear = false): string {
   const en = getLang() === 'en'
   if (/^\d{4}-\d{2}$/.test(d)) return en ? `${monthsEn[Number(d.slice(5)) - 1]} ${d.slice(0, 4)}` : `${d.slice(0, 4)}年${Number(d.slice(5))}月`
   const t = parseDay(d)
-  if (en) return `${weekdaysEn[t.getDay()]}, ${monthsEn[t.getMonth()]} ${t.getDate()}`
-  return `${t.getMonth() + 1}月${t.getDate()}日 ${weekdays[t.getDay()]}`
+  if (en) {
+    return withYear
+      ? `${weekdaysEn[t.getDay()]}, ${monthsEn[t.getMonth()]} ${t.getDate()}, ${t.getFullYear()}`
+      : `${weekdaysEn[t.getDay()]}, ${monthsEn[t.getMonth()]} ${t.getDate()}`
+  }
+  return withYear
+    ? `${t.getFullYear()}年${t.getMonth() + 1}月${t.getDate()}日 ${weekdays[t.getDay()]}`
+    : `${t.getMonth() + 1}月${t.getDate()}日 ${weekdays[t.getDay()]}`
 }
 
 /** Relative day: Today / Yesterday / 3d ago */

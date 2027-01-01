@@ -83,6 +83,17 @@ func TestStoreFunnel(t *testing.T) {
 	if n := len(table(t, all, "apps").Rows); n != 2 {
 		t.Errorf("scope=all apps = %d", n)
 	}
+
+	full, err := Run(context.Background(), s.ReadOnly(), "store_funnel", Params{App: "a", Bundle: "a.app", To: "2026-09-24", Today: "2026-09-24", All: true})
+	must(err)
+	fwin := table(t, full, "window").Rows[0]
+	if got := fmt.Sprintf("%v %v %v %v", fwin[0], fwin[1], fwin[4], fwin[5]); got != "2026-09-18 2026-09-22 5 false" {
+		t.Errorf("range=all window = %v, want 2026-09-18 2026-09-22 5 false", fwin)
+	}
+	fapps := table(t, full, "apps").Rows
+	if got := fmt.Sprint(fapps[0][2], fapps[0][5]); got != "450 10" { // 100+100+200+50 impressions, 2+3+4+1 downloads
+		t.Errorf("range=all a.app = %s, want 450 10", got)
+	}
 }
 
 func TestStoreFunnelEmpty(t *testing.T) {

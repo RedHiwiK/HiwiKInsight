@@ -18,11 +18,14 @@ export function RetentionPage() {
   const f = useFilters()
   const cli = useCli()
   const [sp, setSp] = useSearchParams()
-  const cohort = sp.get('cohort') === 'week' ? 'week' : 'day'
+  const cohortParam = sp.get('cohort')
+  const defaultCohort = f.range === 'all' ? 'week' : 'day'
+  const cohort = cohortParam === 'week' || cohortParam === 'day' ? cohortParam : defaultCohort
   const ret = useMetric('retention', { cohort: cohort === 'week' ? 'week' : undefined })
   const data = rows<Record<string, Cell>>(ret.data, 'cohorts')
   const all = data.find((r) => r.cohort_day === 'all')
   const cohorts = data.filter((r) => r.cohort_day !== 'all')
+  const multiYear = cohorts.length > 1 && String(cohorts[0].cohort_day).slice(0, 4) !== String(cohorts[cohorts.length - 1].cohort_day).slice(0, 4)
   const empty = !ret.isPending && num(all?.new_users) === 0
   const pct = (v: Cell | undefined) => (v == null ? null : num(v))
 
@@ -44,7 +47,7 @@ export function RetentionPage() {
             <Segmented
               size="sm"
               value={cohort}
-              onChange={(v) => setSp((prev) => { const n = new URLSearchParams(prev); if (v === 'week') n.set('cohort', 'week'); else n.delete('cohort'); return n })}
+              onChange={(v) => setSp((prev) => { const n = new URLSearchParams(prev); if (v === defaultCohort) n.delete('cohort'); else n.set('cohort', v); return n })}
               options={[{ value: 'day', label: t('按日', 'Daily') }, { value: 'week', label: t('按周', 'Weekly') }]}
             />
           </>
@@ -53,7 +56,7 @@ export function RetentionPage() {
         <QueryState loading={ret.isPending} error={ret.error} empty={empty} height={240} emptyHint={emptyHint(f.env)}>
           <CohortHeatmap
             columns={colLabels()}
-            cohortLabel={(c) => (cohort === 'week' ? `${fmtAxisDay(c)} – ${fmtAxisDay(addDays(c, 6))}` : fmtAxisDay(c))}
+            cohortLabel={(c) => (cohort === 'week' ? `${fmtAxisDay(c, multiYear)} – ${fmtAxisDay(addDays(c, 6), multiYear)}` : fmtAxisDay(c, multiYear))}
             rows={[...cohorts.reverse(), ...(all ? [all] : [])].map((r) => ({
               cohort: String(r.cohort_day),
               size: num(r.new_users),

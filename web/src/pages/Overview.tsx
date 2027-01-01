@@ -28,7 +28,7 @@ export function Overview() {
   const empty = !loading && num(k('active_users').current) === 0
 
   return (
-    <Page title={t('概览', 'Overview')} subtitle={t('今天来了多少人，和上一段时间比怎么样', 'How many people came, compared with the previous period')}>
+    <Page title={t('概览', 'Overview')} subtitle={f.range === 'all' ? t('有记录以来的整体活跃、构成与收入', 'All-time activity, mix and revenue') : t('今天来了多少人，和上一段时间比怎么样', 'How many people came, compared with the previous period')}>
       <KpiRow>
         <KpiCard label={t('日活 DAU（日均）', 'DAU (daily avg.)')} loading={loading} value={fmtNum(k('avg_dau').current)} current={k('avg_dau').current} previous={k('avg_dau').previous}
           spark={spark('dau')} info={t('当天有任意事件的去重用户数，取期间每日平均；与等长上期对比', 'Unique users with any event that day, averaged over the period; compared with the previous period of equal length')} />

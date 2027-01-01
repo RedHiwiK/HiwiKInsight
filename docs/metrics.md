@@ -216,19 +216,19 @@ Extra parameters: none.
 
 ## portfolio
 
-> Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed
+> Portfolio dashboard: proceeds of all apps (App Store Connect sales reports, after commission and taxes, in the base currency) month to date / same period last month / last month / year to date / last 12 months; per-app comparison (proceeds, downloads, MAU); within the selected range (range=week last 7 days / month last 30 days / year last 12 months / all all recorded months / custom uses from-to) the trend by day or month x app, revenue mix (one-time purchase / subscription / paid download) and country breakdown; plus the latest live sales feed
 
 Covers every app in the App Store Connect account; `app` and `env` do not filter it. Requires App Store Connect sync ([app-store-setup.md](app-store-setup.md)). Report days are Pacific Time days, as Apple defines them; "month to date" ends on the newest report day.
 
-Extra parameters: `range` = `week`, `month`, `year` (default) or `custom` (uses `from`/`to`; aggregated by month when longer than 92 days).
+Extra parameters: `range` = `week`, `month`, `year` (default), `all` (every recorded month through the latest report month) or `custom` (uses `from`/`to`; aggregated by month when longer than 92 days).
 
 | Table | Columns |
 |---|---|
 | `status` | `latest_report_day`, `earliest_month`, `synced`. When nothing is synced yet, only `status` and `feed` are returned |
-| `kpis` | `key`, `current`, `previous`; keys: `mtd_proceeds`, `last_month_proceeds`, `ytd_proceeds`, `last_12m_proceeds`, `all_time_proceeds`, `mtd_downloads`, `mtd_paid_units`, `mtd_refunds` (previous = same days last month where present), `live_after_report` (current = real-time net amount from notifications after the newest report day, previous = number of paid transactions) |
-| `period` | `this_month`, `through_day`, `last_month`, `last_month_same_day`, `range`, `range_from`, `range_to`, `granularity` |
+| `kpis` | `key`, `current`, `previous`; keys: `mtd_proceeds`, `last_month_proceeds`, `ytd_proceeds`, `last_12m_proceeds`, `all_time_proceeds`, `mtd_downloads`, `mtd_paid_units`, `mtd_refunds`, `live_after_report` (current = real-time net amount from notifications after the newest report day, previous = number of paid transactions), plus selected-range keys `range_proceeds`, `range_avg_proceeds`, `range_downloads`, `range_paid_units`, `range_avg_unit_proceeds`, `range_refunds`, `range_refund_rate_pct` (previous = equal-length prior period when `prev_complete` is true) |
+| `period` | `this_month`, `through_day`, `last_month`, `last_month_same_day`, `range`, `range_from`, `range_to`, `granularity`, `range_buckets`, `prev_complete` |
 | `trend` | `bucket`, `bundle_id`, `proceeds`, `downloads` |
-| `apps` | `bundle_id`, `app` (configured key, if any), `asc_name`, `mtd_proceeds`, `prev_same_proceeds`, `last_month_proceeds`, `last_12m_proceeds`, `share_12m_pct`, `mtd_downloads`, `prev_same_downloads`, `mau_30d`, `new_users_30d`, `analytics` (whether the app sends SDK events) |
+| `apps` | `bundle_id`, `app` (configured key, if any), `asc_name`, `mtd_proceeds`, `prev_same_proceeds`, `last_month_proceeds`, `last_12m_proceeds`, `share_12m_pct`, `mtd_downloads`, `prev_same_downloads`, `mau_30d`, `new_users_30d`, `analytics` (whether the app sends SDK events), `all_time_proceeds`, `share_all_pct`, `range_proceeds`, `prev_range_proceeds`, `share_range_pct`, `range_downloads`, `prev_range_downloads` |
 | `structure` | `kind` (`subscription_new`, `subscription_renewal`, `iap`, `paid_download`, `other`), `proceeds`, `units` |
 | `countries` | `country`, `proceeds`, `downloads` (sorted by proceeds, then downloads) |
 | `daily` | `day`, `proceeds`, `downloads` (last 30 report days) |
