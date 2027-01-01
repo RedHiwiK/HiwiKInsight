@@ -293,3 +293,99 @@ func TestPortfolioDailyMissingProceedsFallsBackToMonthly(t *testing.T) {
 		t.Errorf("a.app last_12m_proceeds = %s, want 100", got)
 	}
 }
+
+func TestPortfolioRangeAll(t *testing.T) {
+	s, err := store.Open(filepath.Join(t.TempDir(), "all.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.UpsertASCApps([]store.ASCApp{{AppleID: "1", BundleID: "a.app", SKU: "a", Name: "A"}, {AppleID: "2", BundleID: "b.app", SKU: "b", Name: "B"}})
+	f := func(v float64) *float64 { return &v }
+	sale := func(bundle, country string, proceeds float64) store.SalesRecord {
+		return store.SalesRecord{BundleID: bundle, SKU: bundle + ".pro", ProductType: "IA1", Category: "iap",
+			Country: country, Units: 1, ProceedsPerUnit: proceeds, Proceeds: f(proceeds)}
+	}
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Historical monthly report older than 12 months (2025-05) + recent daily reports (2026-12, 2027-01).
+	must(s.ReplaceSales("MONTHLY", "2025-05", "ok", []store.SalesRecord{sale("a.app", "US", 300)}))
+	must(s.ReplaceSales("DAILY", "2026-12-20", "ok", []store.SalesRecord{sale("b.app", "CN", 100)}))
+	must(s.ReplaceSales("DAILY", "2027-01-01", "ok", []store.SalesRecord{sale("a.app", "CN", 100)}))
+
+	yearRes, err := Run(context.Background(), s.ReadOnly(), "portfolio", Params{App: "x", Env: "production", Today: "2027-01-02"})
+	must(err)
+	allRes, err := Run(context.Background(), s.ReadOnly(), "portfolio", Params{App: "x", Env: "production", Today: "2027-01-02",
+		All: true, Args: map[string]string{"range": "all"}})
+	must(err)
+
+	sumTrend := func(res *Result) float64 {
+		var total float64
+		for _, r := range table(t, res, "trend").Rows {
+			total += r[2].(float64)
+		}
+		return money(total)
+	}
+	if got := sumTrend(yearRes); got != 200 {
+		t.Errorf("year trend total = %v, want 200 (excludes 2025-05)", got)
+	}
+	if got := sumTrend(allRes); got != 500 {
+		t.Errorf("all trend total = %v, want 500 (includes 2025-05)", got)
+	}
+	period := table(t, allRes, "period").Rows[0]
+	if got := fmt.Sprintf("%v %v %v %v", period[4], period[5], period[6], period[7]); got != "all 2025-05 2027-01 month" {
+		t.Errorf("period = %v, want all 2025-05 2027-01 month", period)
+	}
+	// Structure & countries in range=all include 2025-05 (US 300 + CN 200).
+	countries := map[string]float64{}
+	for _, r := range table(t, allRes, "countries").Rows {
+		countries[fmt.Sprint(r[0])] = r[1].(float64)
+	}
+	if countries["US"] != 300 || countries["CN"] != 200 {
+		t.Errorf("countries = %v, want US=300 CN=200", countries)
+	}
+	// apps table exposes all_time_proceeds / share_all_pct and range_proceeds / share_range_pct (A: 400 = 80%, B: 100 = 20%).
+	apps := map[string][]any{}
+	for _, r := range table(t, allRes, "apps").Rows {
+		apps[fmt.Sprint(r[0])] = r
+	}
+	if got := fmt.Sprint(apps["a.app"][13], apps["a.app"][14]); got != "400 80" {
+		t.Errorf("a.app all_time = %s, want 400 80", got)
+	}
+	if got := fmt.Sprint(apps["b.app"][13], apps["b.app"][14]); got != "100 20" {
+		t.Errorf("b.app all_time = %s, want 100 20", got)
+	}
+	if got := fmt.Sprint(apps["a.app"][15], apps["a.app"][17]); got != "400 80" {
+		t.Errorf("a.app range_all = %s, want 400 80", got)
+	}
+	// range KPIs match all-time (500 over 21 months, 3 paid units, no prior comparison).
+	kpi := map[string][]any{}
+	for _, r := range table(t, allRes, "kpis").Rows {
+		kpi[fmt.Sprint(r[0])] = r
+	}
+	if got := fmt.Sprint(kpi["range_proceeds"][1]); got != "500" || kpi["range_proceeds"][2] != nil {
+		t.Errorf("range_proceeds = %v, want [range_proceeds 500 <nil>]", kpi["range_proceeds"])
+	}
+	if got := fmt.Sprint(kpi["range_paid_units"][1]); got != "3" {
+		t.Errorf("range_paid_units = %s, want 3", got)
+	}
+	if got := fmt.Sprint(period[8], period[9]); got != "21 false" {
+		t.Errorf("period buckets/prev_complete = %s, want 21 false", got)
+	}
+
+	// week range KPIs include only the last 7 days (2027-01-01 = 100) and omit prior comparison when daily history starts after prevFrom.
+	weekRes, err := Run(context.Background(), s.ReadOnly(), "portfolio", Params{App: "x", Env: "production", Today: "2027-01-02",
+		Args: map[string]string{"range": "week"}})
+	must(err)
+	wkpi := map[string][]any{}
+	for _, r := range table(t, weekRes, "kpis").Rows {
+		wkpi[fmt.Sprint(r[0])] = r
+	}
+	if got := fmt.Sprint(wkpi["range_proceeds"][1]); got != "100" || wkpi["range_proceeds"][2] != nil {
+		t.Errorf("week range_proceeds = %v, want [range_proceeds 100 <nil>]", wkpi["range_proceeds"])
+	}
+}

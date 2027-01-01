@@ -151,29 +151,40 @@ func quantile(v []int, q float64) any {
 }
 
 func overview(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
-	n := dayDiff(p.From, p.To) + 1
-	prevTo := addDays(p.From, -1)
-	prevFrom := addDays(prevTo, -(n - 1))
 	cur, err := statsFor(ctx, db, p, p.From, p.To)
-	if err != nil {
-		return nil, err
-	}
-	prev, err := statsFor(ctx, db, p, prevFrom, prevTo)
 	if err != nil {
 		return nil, err
 	}
 	perDay := func(s *periodStats) float64 {
 		return round1(float64(s.sessions) / float64(max(s.activeUserDays, 1)))
 	}
+	var prev *periodStats
+	var prevFrom, prevTo any
+	if !p.All {
+		n := dayDiff(p.From, p.To) + 1
+		pt := addDays(p.From, -1)
+		pf := addDays(pt, -(n - 1))
+		prev, err = statsFor(ctx, db, p, pf, pt)
+		if err != nil {
+			return nil, err
+		}
+		prevFrom, prevTo = pf, pt
+	}
+	prevVal := func(fn func(*periodStats) any) any {
+		if prev == nil {
+			return nil
+		}
+		return fn(prev)
+	}
 	kpis := Table{Name: "kpis", Columns: []string{"key", "current", "previous"}, Rows: [][]any{
-		{"avg_dau", cur.avgDAU, prev.avgDAU},
-		{"active_users", cur.activeUsers, prev.activeUsers},
-		{"new_users", cur.newUsers, prev.newUsers},
-		{"stickiness_pct", cur.stickiness, prev.stickiness},
-		{"sessions", cur.sessions, prev.sessions},
-		{"sessions_per_user_day", perDay(cur), perDay(prev)},
-		{"median_session_s", cur.medianDuration, prev.medianDuration},
-		{"net", cur.net, prev.net},
+		{"avg_dau", cur.avgDAU, prevVal(func(s *periodStats) any { return s.avgDAU })},
+		{"active_users", cur.activeUsers, prevVal(func(s *periodStats) any { return s.activeUsers })},
+		{"new_users", cur.newUsers, prevVal(func(s *periodStats) any { return s.newUsers })},
+		{"stickiness_pct", cur.stickiness, prevVal(func(s *periodStats) any { return s.stickiness })},
+		{"sessions", cur.sessions, prevVal(func(s *periodStats) any { return s.sessions })},
+		{"sessions_per_user_day", perDay(cur), prevVal(func(s *periodStats) any { return perDay(s) })},
+		{"median_session_s", cur.medianDuration, prevVal(func(s *periodStats) any { return s.medianDuration })},
+		{"net", cur.net, prevVal(func(s *periodStats) any { return s.net })},
 	}}
 	period := Table{Name: "period", Columns: []string{"from", "to", "prev_from", "prev_to"},
 		Rows: [][]any{{p.From, p.To, prevFrom, prevTo}}}
@@ -225,17 +236,10 @@ func overview(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		return nil, err
 	}
 	daily := Table{Name: "daily", Columns: []string{"day", "dau", "wau", "mau", "new_users", "sessions", "median_session_s", "net"}}
-	union := func(end string, n int) int {
-		set := map[string]bool{}
-		for i := 0; i < n; i++ {
-			for id := range byDay[addDays(end, -i)] {
-				set[id] = true
-			}
-		}
-		return len(set)
-	}
+	wauByDay := rollingActive(byDay, p.From, p.To, 7)
+	mauByDay := rollingActive(byDay, p.From, p.To, 30)
 	for _, d := range dayRange(p.From, p.To) {
-		daily.Rows = append(daily.Rows, []any{d, len(byDay[d]), union(d, 7), union(d, 30), newByDay[d], sessByDay[d],
+		daily.Rows = append(daily.Rows, []any{d, len(byDay[d]), wauByDay[d], mauByDay[d], newByDay[d], sessByDay[d],
 			quantile(durs[d], 0.5), math.Round(revByDay[d]*100) / 100})
 	}
 

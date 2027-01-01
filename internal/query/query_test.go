@@ -126,6 +126,15 @@ func TestAuthAndEndpoints(t *testing.T) {
 	if code, _ := do(t, "GET", srv.URL+"/v1/query/metric/active_users?app=evil", "secret", ""); code != 400 {
 		t.Fatalf("unknown app: %d", code)
 	}
+	if code, body := do(t, "GET", srv.URL+"/v1/query/metric/revenue?range=all", "secret", ""); code != 200 || !strings.Contains(body, `"metric":"revenue"`) {
+		t.Fatalf("revenue range=all: %d %s", code, body)
+	}
+	if code, body := do(t, "GET", srv.URL+"/v1/query/metric/portfolio?range=all", "secret", ""); code != 200 || !strings.Contains(body, `"metric":"portfolio"`) {
+		t.Fatalf("portfolio range=all: %d %s", code, body)
+	}
+	if code, _ := do(t, "GET", srv.URL+"/v1/query/metric/global_activity?range=all", "secret", ""); code != 400 {
+		t.Fatalf("global_activity range=all allowed: %d", code)
+	}
 }
 
 // Even when the statement check is bypassed, the read-only connection must reject writes

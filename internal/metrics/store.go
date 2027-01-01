@@ -43,21 +43,39 @@ func storeFunnel(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 		return []Table{status}, nil
 	}
 
-	n := 28
-	if p.From != "" && p.To != "" && p.From <= p.To {
-		n = dayDiff(p.From, p.To) + 1
+	var from, to, prevFrom, prevTo string
+	var n int
+	var prevComplete bool
+	if p.All {
+		from, to = earliest.String, latest.String
+		if p.To != "" && p.To < to {
+			to = p.To
+		}
+		if from > to {
+			from = to
+		}
+		n = dayDiff(from, to) + 1
+		prevTo = addDays(from, -1)
+		prevFrom = addDays(prevTo, -(n - 1))
+		prevComplete = false
+	} else {
+		n = 28
+		if p.From != "" && p.To != "" && p.From <= p.To {
+			n = dayDiff(p.From, p.To) + 1
+		}
+		to = latest.String
+		if p.To != "" && p.To < to {
+			to = p.To
+		}
+		from = addDays(to, -(n - 1))
+		prevTo = addDays(from, -1)
+		prevFrom = addDays(prevTo, -(n - 1))
+		prevComplete = earliest.String <= prevFrom
 	}
-	to := latest.String
-	if p.To != "" && p.To < to {
-		to = p.To
-	}
-	from := addDays(to, -(n - 1))
-	prevTo := addDays(from, -1)
-	prevFrom := addDays(prevTo, -(n - 1))
 	// Reports only have data from the day they were enabled (until historical snapshots are backfilled);
 	// a period-over-period comparison is meaningless when the previous window is incomplete.
 	window := Table{Name: "window", Columns: []string{"from", "to", "prev_from", "prev_to", "days", "prev_complete"},
-		Rows: [][]any{{from, to, prevFrom, prevTo, n, earliest.String <= prevFrom}}}
+		Rows: [][]any{{from, to, prevFrom, prevTo, n, prevComplete}}}
 
 	// ---- per-app totals (including the previous window) ----
 	w, a := where+" AND date BETWEEN ? AND ?", args
@@ -86,9 +104,12 @@ func storeFunnel(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 	if err != nil {
 		return nil, err
 	}
-	prev, err := byApp(prevFrom, prevTo)
-	if err != nil {
-		return nil, err
+	prev := map[string]*sums{}
+	if !p.All {
+		prev, err = byApp(prevFrom, prevTo)
+		if err != nil {
+			return nil, err
+		}
 	}
 	apps := Table{Name: "apps", Columns: []string{"bundle_id", "impressions", "impressions_unique", "page_views", "page_views_unique",
 		"first_downloads", "redownloads", "view_rate", "cvr", "page_cvr", "prev_impressions_unique", "prev_first_downloads", "prev_cvr"}}

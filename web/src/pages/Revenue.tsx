@@ -47,11 +47,35 @@ export function RevenuePage() {
   const moneyItems = (table: string, lab: (k: Cell) => string) =>
     rows<Row>(rev.data, table).map((r) => ({ key: String(r.key), label: lab(r.key), value: num(r.net), sub: t(`${fmtInt(r.sales)} 笔`, `${fmtInt(r.sales)} sales`) }))
   const days = rows<Row>(rev.data, 'days_to_purchase')
-  // The API only returns days with transactions; fill the filter range day by day with 0
-  const byDay = new Map(rows<Row>(rev.data, 'daily').map((r) => [String(r.key), r]))
+  const dailyRows = rows<Row>(rev.data, 'daily')
+  const fromDay = rev.data?.from || f.from
+  const toDay = rev.data?.to || f.to
+  const byMonth = fromDay && toDay && addDays(fromDay, 92) < toDay
+  // The API only returns days with transactions; fill the filter range with 0 (by month when spanning > 92 days)
   const axis: string[] = []
-  for (let d = f.from; d <= f.to; d = addDays(d, 1)) axis.push(d)
-  const hasDaily = byDay.size > 0
+  const byBucket = new Map<string, { net: number; sales: number }>()
+  if (byMonth) {
+    for (const r of dailyRows) {
+      const m = String(r.key).slice(0, 7)
+      const cur = byBucket.get(m) ?? { net: 0, sales: 0 }
+      cur.net = Math.round((cur.net + num(r.net)) * 100) / 100
+      cur.sales += num(r.sales)
+      byBucket.set(m, cur)
+    }
+    let y = Number(fromDay.slice(0, 4))
+    let m = Number(fromDay.slice(5, 7))
+    const endYm = toDay.slice(0, 7)
+    while (true) {
+      const ym = `${y}-${String(m).padStart(2, '0')}`
+      axis.push(ym)
+      if (ym >= endYm) break
+      if (m === 12) { y += 1; m = 1 } else { m += 1 }
+    }
+  } else {
+    for (const r of dailyRows) byBucket.set(String(r.key), { net: num(r.net), sales: num(r.sales) })
+    for (let d = fromDay; d <= toDay; d = addDays(d, 1)) axis.push(d)
+  }
+  const hasDaily = dailyRows.length > 0
 
   return (
     <Page title={t('付费', 'Revenue')} subtitle={t('钱从哪里来（收入来自 App Store 服务器通知，真实成交）', 'Where the money comes from (App Store server notifications, real transactions)')}>
@@ -64,7 +88,11 @@ export function RevenuePage() {
         <KpiCard label={t('付费墙转化率', 'Paywall conversion')} loading={fun.isPending} value={fmtPct(conv)} info={t('购买成功人数 ÷ 看到付费墙的人数（去重用户，所有入口合计）', 'Users who purchased ÷ users who saw the paywall (unique users, all entry points)')} />
       </KpiRow>
 
-      <Card title={t('每日收入', 'Daily revenue')} info={t(`柱为当天净收入（成交减退款，${moneyBasis()}），线为当天成交笔数（不含试用开通）；按 ${tz} 日期`, `Bars: net revenue per day (sales minus refunds, ${moneyBasis()}); line: sales per day (excluding trials); ${tz} dates`)} cli={cli('revenue')}>
+      <Card title={byMonth ? t('月度收入', 'Monthly revenue') : t('每日收入', 'Daily revenue')}
+        info={byMonth
+          ? t(`柱为当月净收入（成交减退款，${moneyBasis()}），线为当月成交笔数（不含试用开通）；按 ${tz} 日期汇总`, `Bars: net revenue per month (sales minus refunds, ${moneyBasis()}); line: sales per month (excluding trials); grouped by ${tz} dates`)
+          : t(`柱为当天净收入（成交减退款，${moneyBasis()}），线为当天成交笔数（不含试用开通）；按 ${tz} 日期`, `Bars: net revenue per day (sales minus refunds, ${moneyBasis()}); line: sales per day (excluding trials); ${tz} dates`)}
+        cli={cli('revenue')}>
         <QueryState loading={rev.isPending} error={rev.error} empty={!rev.isPending && !hasDaily} height={260} emptyHint={t('这段时间没有成交', 'No sales in this period')}>
           <TrendChart
             height={260}
@@ -73,8 +101,8 @@ export function RevenuePage() {
             axisFormat={fmtMoneyAxis}
             rightFormat={fmtInt}
             series={[
-              { name: t('净收入', 'Net revenue'), type: 'bar', color: 'var(--c1)', data: axis.map((d) => num(byDay.get(d)?.net)) },
-              { name: t('成交笔数', 'Sales'), type: 'line', color: 'var(--c2)', yAxisIndex: 1, format: fmtInt, data: axis.map((d) => num(byDay.get(d)?.sales)) },
+              { name: t('净收入', 'Net revenue'), type: 'bar', color: 'var(--c1)', data: axis.map((d) => byBucket.get(d)?.net ?? 0) },
+              { name: t('成交笔数', 'Sales'), type: 'line', color: 'var(--c2)', yAxisIndex: 1, format: fmtInt, data: axis.map((d) => byBucket.get(d)?.sales ?? 0) },
             ]}
           />
         </QueryState>

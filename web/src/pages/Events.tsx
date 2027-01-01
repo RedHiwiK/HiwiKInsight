@@ -18,7 +18,9 @@ export function EventsPage() {
   const [sp, setSp] = useSearchParams()
   const event = sp.get('event') ?? ''
   const groupBy = sp.get('group_by') ?? ''
-  const gran = (['day', 'week', 'month'].includes(sp.get('granularity') ?? '') ? sp.get('granularity') : 'day') as 'day' | 'week' | 'month'
+  const granParam = sp.get('granularity')
+  const defaultGran = f.range === 'all' ? 'month' : 'day'
+  const gran = (granParam === 'day' || granParam === 'week' || granParam === 'month' ? granParam : defaultGran) as 'day' | 'week' | 'month'
   const measure = sp.get('measure') === 'users' ? 'users' : 'count'
   const setParam = (patch: Record<string, string | null>) =>
     setSp((prev) => {
@@ -66,7 +68,7 @@ export function EventsPage() {
           options={[{ value: '', label: t('不分组', 'No grouping') }, ...params.map((p) => ({ value: String(p.key), label: t(`按 ${p.key}`, `By ${p.key}`), hint: t(`${fmtInt(p.distinct_values)} 种`, `${fmtInt(p.distinct_values)} values`) }))]}
           onChange={(v) => setParam({ group_by: v })}
         />
-        <Segmented value={gran} onChange={(v) => setParam({ granularity: v === 'day' ? null : v })} ariaLabel={t('粒度', 'Granularity')}
+        <Segmented value={gran} onChange={(v) => setParam({ granularity: v === defaultGran ? null : v })} ariaLabel={t('粒度', 'Granularity')}
           options={[{ value: 'day', label: t('日', 'Day') }, { value: 'week', label: t('周', 'Week') }, { value: 'month', label: t('月', 'Month') }]} />
         <Segmented value={measure} onChange={(v) => setParam({ measure: v === 'count' ? null : v })} ariaLabel={t('指标', 'Measure')}
           options={[{ value: 'count', label: t('次数', 'Count') }, { value: 'users', label: t('人数', 'Users') }]} />

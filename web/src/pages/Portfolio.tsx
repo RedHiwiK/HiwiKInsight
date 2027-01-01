@@ -6,7 +6,7 @@ import { useQuery, keepPreviousData } from '@tanstack/react-query'
 import { Calendar, CloudDownload } from 'lucide-react'
 import { api, num, rows, type Cell } from '../api'
 import { paletteSlots, productName, slotColor, useMeta, useOrderedApps } from '../data'
-import { addDays, countryName, fmtInt, fmtLongDay, fmtMoney, fmtMoneyAxis, fmtMonth, fmtPct, delta, moneyBasis } from '../format'
+import { addDays, countryName, fmtAxisDay, fmtInt, fmtLongDay, fmtMoney, fmtMoneyAxis, fmtPct, delta, moneyBasis } from '../format'
 import { baseCurrency, t, useAppOrder, usePrefs } from '../prefs'
 import { AppIcon } from '../components/AppIcon'
 import { DateRangePopover, Page, portfolioItem } from '../components/Layout'
@@ -45,7 +45,6 @@ function eventBadge(type: string, subtype: string): { label: string; tone: Tone 
   return { label: type, tone: 'neutral' }
 }
 
-const monthAxis = (m: string) => fmtMonth(Number(m.slice(5)))
 const fmtMonthLong = (m: string) => fmtLongDay(m.slice(0, 7))
 
 function AppIdentity({ bundle, name, compact }: { bundle: string; name: string; compact?: boolean }) {
@@ -76,11 +75,11 @@ export function PortfolioPage() {
     .sort((a, b) => rank(String(a.bundle_id)) - rank(String(b.bundle_id)))
   const navigate = useNavigate()
   const [sp, setSp] = useSearchParams()
-  // Range: today (default, real-time view), or for the trend, revenue mix and countries week / month / year (last 7 days / 30 days / 12 months) or custom dates
+  // Range: today (default, real-time view), or for the trend, revenue mix and countries week / month / year / all (last 7 days / 30 days / 12 months / all recorded months) or custom dates
   const customFrom = sp.get('from') ?? ''
   const customTo = sp.get('to') ?? ''
   const isCustom = /^\d{4}-\d{2}-\d{2}$/.test(customFrom) && /^\d{4}-\d{2}-\d{2}$/.test(customTo)
-  const range = isCustom ? 'custom' : ['week', 'month', 'year'].includes(sp.get('range') ?? '') ? sp.get('range')! : 'today'
+  const range = isCustom ? 'custom' : ['week', 'month', 'year', 'all'].includes(sp.get('range') ?? '') ? sp.get('range')! : 'today'
   const isToday = range === 'today'
   const [picking, setPicking] = useState(false)
   const setRange = (patch: Record<string, string | null>) =>
@@ -115,8 +114,6 @@ export function PortfolioPage() {
   const trend = rows<Row>(q.data, 'trend')
   const byDay = period?.granularity === 'day'
   const reportDay = String(period?.through_day ?? meta.today)
-  const reportMonth = String(period?.this_month ?? reportDay.slice(0, 7))
-  const mtdDaily = rows<Row>(q.data, 'daily').filter((d) => String(d.day).startsWith(`${reportMonth}-`))
   const feed = rows<Row>(q.data, 'feed')
   // Store conversion: analytics reports, fixed to the last 28 days ending on the latest report day
   const sq = useQuery({
@@ -161,15 +158,23 @@ export function PortfolioPage() {
       name: nameOf(b), type: 'bar' as const, stack: 'm', color: colorOf(b),
       data: trendAxis.map((m) => num(trend.find((r) => r.bucket === m && r.bundle_id === b)?.[field])),
     }))
-  const trendX = byDay ? {} : { xFormat: { axis: monthAxis, tooltip: fmtMonthLong } }
+  const trendTotal = (field: 'proceeds' | 'downloads') =>
+    trendAxis.map((m) => trend.filter((r) => String(r.bucket) === m).reduce((s, r) => s + num(r[field]), 0))
+  const showMonthYear = !byDay && trendAxis.length > 12
+  const trendX = byDay ? {} : { xFormat: { axis: (m: string) => fmtAxisDay(m, showMonthYear), tooltip: fmtMonthLong } }
   const rangeLabel = range === 'week' ? t('近 7 天', 'Last 7 days')
     : range === 'month' ? t('近 30 天', 'Last 30 days')
     : range === 'year' ? t('近 12 个月', 'Last 12 months')
+    : range === 'all' ? t('全部', 'All time')
     : `${customFrom} ~ ${customTo}`
+  const shortRange = range === 'custom' ? t('期间', 'Period') : rangeLabel
+  const rangeBuckets = num(period?.range_buckets)
+  const hasPrev = period?.prev_complete === true
+  const prevNote = hasPrev ? t('；对比等长上期', '; vs. prior period of equal length') : ''
 
   const structure = rows<Row>(q.data, 'structure').filter((s) => num(s.proceeds) !== 0)
   const countries = rows<Row>(q.data, 'countries')
-  const max12 = Math.max(...apps.map((a) => num(a.last_12m_proceeds)), 1)
+  const maxRange = Math.max(...apps.map((a) => num(a.range_proceeds)), 1)
 
   const subtitle = isToday
     ? t(`今日流水、成交与退款${todayPeriod ? ` · 截至 ${todayPeriod.now_local}，对比昨日同期` : ''}`,
@@ -203,28 +208,28 @@ export function PortfolioPage() {
   const columns: Column<Row>[] = [
     appColumn,
     {
-      key: 'mtd', title: t('本月至今', 'Month to date'), align: 'right', sortValue: (r) => num(r.mtd_proceeds), render: (r) => (
+      key: 'proceeds', title: t(`${shortRange}到手`, `Proceeds (${shortRange})`), align: 'right',
+      sortValue: (r) => num(r.range_proceeds),
+      render: (r) => (
         <span className="inline-flex items-center gap-2">
-          {fmtMoney(r.mtd_proceeds)}
-          <DeltaBadge value={delta(r.mtd_proceeds, r.prev_same_proceeds)} />
+          {fmtMoney(r.range_proceeds)}
+          <DeltaBadge value={delta(r.range_proceeds, r.prev_range_proceeds)} />
         </span>
       ),
     },
-    { key: 'last', title: t('上月', 'Last month'), align: 'right', sortValue: (r) => num(r.last_month_proceeds), render: (r) => <span className="text-text-2">{fmtMoney(r.last_month_proceeds)}</span> },
-    { key: '12m', title: t('近 12 个月', 'Last 12 months'), align: 'right', sortValue: (r) => num(r.last_12m_proceeds), render: (r) => fmtMoney(r.last_12m_proceeds) },
     {
-      key: 'share', title: t('占比', 'Share'), width: '160px', render: (r) => (
+      key: 'share', title: t('占比', 'Share'), width: '160px', sortValue: (r) => num(r.share_range_pct), render: (r) => (
         <span className="flex items-center gap-2">
-          <InlineBar value={num(r.last_12m_proceeds)} max={max12} color={colorOf(String(r.bundle_id))} />
-          <span className="num w-12 shrink-0 text-right text-text-2">{fmtPct(r.share_12m_pct)}</span>
+          <InlineBar value={num(r.range_proceeds)} max={maxRange} color={colorOf(String(r.bundle_id))} />
+          <span className="num w-12 shrink-0 text-right text-text-2">{fmtPct(r.share_range_pct)}</span>
         </span>
       ),
     },
     {
-      key: 'dl', title: t('本月下载', 'Downloads MTD'), align: 'right', sortValue: (r) => num(r.mtd_downloads), render: (r) => (
+      key: 'dl', title: t(`${shortRange}下载`, `Downloads (${shortRange})`), align: 'right', sortValue: (r) => num(r.range_downloads), render: (r) => (
         <span className="inline-flex items-center gap-2">
-          {fmtInt(r.mtd_downloads)}
-          <DeltaBadge value={delta(r.mtd_downloads, r.prev_same_downloads)} />
+          {fmtInt(r.range_downloads)}
+          <DeltaBadge value={delta(r.range_downloads, r.prev_range_downloads)} />
         </span>
       ),
     },
@@ -246,6 +251,7 @@ export function PortfolioPage() {
             options={[
               { value: 'today', label: t('今日', 'Today') },
               { value: 'week', label: t('周', 'Week') }, { value: 'month', label: t('月', 'Month') }, { value: 'year', label: t('年', 'Year') },
+              { value: 'all', label: t('全部', 'All') },
               ...(range === 'custom' ? [{ value: 'custom', label: `${customFrom.slice(5)} ~ ${customTo.slice(5)}` }] : []),
             ]}
           />
@@ -295,26 +301,32 @@ export function PortfolioPage() {
       ) : (
         <>
           <KpiRow>
-            <KpiCard label={t('本月至今到手', 'Proceeds MTD')} value={fmtMoney(k('mtd_proceeds').current)} current={k('mtd_proceeds').current} previous={k('mtd_proceeds').previous}
-              spark={mtdDaily.map((d) => num(d.proceeds))} sparkColor="var(--money)"
-              info={t(`${Number(String(period?.this_month ?? '').slice(5))} 月 1 日至 ${String(period?.through_day).slice(5)} 的到手收入（已扣佣金与税，${moneyBasis()}），对比上月同期`,
-                `Proceeds from ${fmtMonth(Number(String(period?.this_month ?? '').slice(5)))} 1 to ${String(period?.through_day).slice(5)} (net of commission and tax, ${moneyBasis()}), vs. same period last month`)} />
-            <KpiCard label={t('上月到手', 'Proceeds last month')} value={fmtMoney(k('last_month_proceeds').current)} info={t(`${fmtMonthLong(String(period?.last_month))}全月`, `All of ${fmtMonthLong(String(period?.last_month))}`)} />
-            <KpiCard label={t('今年累计', 'Year to date')} value={fmtMoney(k('ytd_proceeds').current)} info={t('今年 1 月至今的到手收入', 'Proceeds since January this year')} />
-            <KpiCard label={t('近 12 个月', 'Last 12 months')} value={fmtMoney(k('last_12m_proceeds').current)} info={t(`含本月；有记录以来累计 ${fmtMoney(k('all_time_proceeds').current)}`, `Includes this month; all-time total ${fmtMoney(k('all_time_proceeds').current)}`)} />
-            <KpiCard label={t('本月下载', 'Downloads MTD')} value={fmtInt(k('mtd_downloads').current)} current={k('mtd_downloads').current} previous={k('mtd_downloads').previous}
-              spark={mtdDaily.map((d) => num(d.downloads))} sparkColor="var(--c5)" info={t('首次下载（不含重新下载、更新）', 'First-time downloads (excludes redownloads and updates)')} />
-            <KpiCard label={t('本月付费笔数', 'Paid units MTD')} value={fmtInt(k('mtd_paid_units').current)} current={k('mtd_paid_units').current} previous={k('mtd_paid_units').previous}
-              info={t('买断、订阅（含续订）与付费下载的笔数', 'One-time purchases, subscriptions (incl. renewals) and paid downloads')} />
-            <KpiCard label={t('本月退款', 'Refunds MTD')} value={fmtInt(k('mtd_refunds').current)} suffix={t('笔', '')} current={k('mtd_refunds').current} previous={k('mtd_refunds').previous} inverse
-              info={t('销售报表中数量为负的付费行', 'Paid rows with negative units in sales reports')} />
+            <KpiCard label={t(`${shortRange}到手`, `Proceeds (${shortRange})`)} value={fmtMoney(k('range_proceeds').current)} current={k('range_proceeds').current} previous={k('range_proceeds').previous}
+              spark={trendAxis.length > 1 ? trendTotal('proceeds') : undefined} sparkColor="var(--money)"
+              info={t(`${rangeLabel}的到手收入（已扣佣金与税，${moneyBasis()}）${prevNote}`,
+                `Proceeds for ${rangeLabel} (net of commission and tax, ${moneyBasis()})${prevNote}`)} />
+            <KpiCard label={byDay ? t('日均到手', 'Daily avg. proceeds') : t('月均到手', 'Monthly avg. proceeds')} value={fmtMoney(k('range_avg_proceeds').current)} current={k('range_avg_proceeds').current} previous={k('range_avg_proceeds').previous}
+              info={byDay
+                ? t(`按所选 ${rangeBuckets} 天平均（${moneyBasis()}）${prevNote}`, `Averaged over ${rangeBuckets} days (${moneyBasis()})${prevNote}`)
+                : t(`按所选 ${rangeBuckets} 个月平均（${moneyBasis()}）${prevNote}`, `Averaged over ${rangeBuckets} months (${moneyBasis()})${prevNote}`)} />
+            <KpiCard label={t(`${shortRange}下载`, `Downloads (${shortRange})`)} value={fmtInt(k('range_downloads').current)} current={k('range_downloads').current} previous={k('range_downloads').previous}
+              spark={trendAxis.length > 1 ? trendTotal('downloads') : undefined} sparkColor="var(--c5)"
+              info={t(`${rangeLabel}的首次下载（不含重新下载、更新）${prevNote}`, `First-time downloads for ${rangeLabel} (excludes redownloads and updates)${prevNote}`)} />
+            <KpiCard label={t(`${shortRange}付费笔数`, `Paid units (${shortRange})`)} value={fmtInt(k('range_paid_units').current)} current={k('range_paid_units').current} previous={k('range_paid_units').previous}
+              info={t(`${rangeLabel}买断、订阅（含续订）与付费下载的笔数${prevNote}`, `One-time purchases, subscriptions (incl. renewals) and paid downloads for ${rangeLabel}${prevNote}`)} />
+            <KpiCard label={t('单笔到手', 'Proceeds / unit')} value={fmtMoney(k('range_avg_unit_proceeds').current)} current={k('range_avg_unit_proceeds').current} previous={k('range_avg_unit_proceeds').previous}
+              info={t(`${rangeLabel}到手收入 ÷ 付费笔数（${moneyBasis()}）${prevNote}`, `Proceeds ÷ paid units for ${rangeLabel} (${moneyBasis()})${prevNote}`)} />
+            <KpiCard label={t(`${shortRange}退款`, `Refunds (${shortRange})`)} value={fmtInt(k('range_refunds').current)} suffix={t('笔', '')} current={k('range_refunds').current} previous={k('range_refunds').previous} inverse
+              info={t(`${rangeLabel}销售报表中数量为负的付费行${prevNote}`, `Paid rows with negative units in sales reports for ${rangeLabel}${prevNote}`)} />
+            <KpiCard label={t('退款率', 'Refund rate')} value={fmtPct(k('range_refund_rate_pct').current)} current={k('range_refund_rate_pct').current} previous={k('range_refund_rate_pct').previous} inverse
+              info={t(`${rangeLabel}退款笔数 ÷ 付费笔数${prevNote}`, `Refunds ÷ paid units for ${rangeLabel}${prevNote}`)} />
             <KpiCard label={t('报表后实时流水', 'Live gross after report')} value={fmtMoney(k('live_after_report').current)} suffix={t(`${fmtInt(k('live_after_report').previous)} 笔`, `${fmtInt(k('live_after_report').previous)} txns`)}
               note={<Badge tone="warning">{t('售价 · 未扣佣金', 'Gross · before fees')}</Badge>}
               info={t('报表还没覆盖的最近成交（仅来自已接 App Store 服务器通知的 App），金额为顾客实付售价、未扣佣金与税，不可与「到手」直接相加；笔数不含免费试用开通', 'Recent sales not yet in reports (only apps with App Store server notifications); amounts are list price before commission and tax, not directly comparable with proceeds; excludes free-trial starts')} />
           </KpiRow>
 
           <Card title={byDay ? t('每日到手收入', 'Daily proceeds') : t('月度到手收入', 'Monthly proceeds')}
-            info={range === 'year'
+            info={range === 'year' || range === 'all'
               ? t(`${rangeLabel}，按 App 堆叠；日报完整的月份由日报累加，更早月份用月报；外币按同步时汇率折合为 ${baseCurrency()}（展示：${moneyBasis()}）`, `${rangeLabel}, stacked by app; months with complete daily reports sum daily reports, older months use monthly reports; foreign currency converted to ${baseCurrency()} at sync-time rates (shown ${moneyBasis()})`)
               : t(`${rangeLabel}，按 App 堆叠；来自日报，外币按同步时汇率折合为 ${baseCurrency()}（展示：${moneyBasis()}）`, `${rangeLabel}, stacked by app; from daily reports, foreign currency converted to ${baseCurrency()} at sync-time rates (shown ${moneyBasis()})`)}>
             {trendAxis.length ? (
@@ -322,7 +334,7 @@ export function PortfolioPage() {
             ) : <EmptyState />}
           </Card>
 
-          <Card title={t('App 对比', 'App comparison')} info={t('本月至今与上月同期比较；月活、新增来自自建埋点（近 30 天，正式环境）', 'Month to date vs. same period last month; MAU and new users come from in-house analytics (last 30 days, production)')}>
+          <Card title={t('App 对比', 'App comparison')} info={t(`${rangeLabel}的到手收入、占比与下载${prevNote}；月活、新增来自自建埋点（近 30 天，正式环境）`, `Proceeds, share and downloads for ${rangeLabel}${prevNote}; MAU and new users come from in-house analytics (last 30 days, production)`)}>
             <DataTable
               columns={columns}
               data={apps}

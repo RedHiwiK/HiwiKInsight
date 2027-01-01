@@ -6,6 +6,7 @@ package metrics
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -22,6 +23,7 @@ type Params struct {
 	From   string // first day (inclusive)
 	To     string // last day (inclusive)
 	Today  string // used to decide which retention cells are not yet observable
+	All    bool   // when true, span from the earliest recorded day through To
 	Limit  int
 	Args   map[string]string // extra per-metric parameters (e.g. event / group_by for event_trend)
 	Apps   map[string]string // every app sending analytics: key → bundle ID (used by the portfolio dashboard)
@@ -65,6 +67,27 @@ func All() []Def { return defs }
 func Run(ctx context.Context, db *sql.DB, name string, p Params) (*Result, error) {
 	for _, d := range defs {
 		if d.Name == name {
+			if p.All {
+				switch name {
+				case "global_activity", "global_week":
+					return nil, errors.New("range=all is not supported for this metric")
+				case "portfolio", "today":
+					// Handled directly by the metric.
+				default:
+					if p.To == "" {
+						p.To = p.Today
+					}
+					earliest, err := earliestDayForMetric(ctx, db, name, p)
+					if err != nil {
+						return nil, err
+					}
+					if earliest != "" && earliest <= p.To {
+						p.From = earliest
+					} else {
+						p.From = p.To
+					}
+				}
+			}
 			tables, err := d.fn(ctx, db, p)
 			if err != nil {
 				return nil, err
@@ -79,6 +102,68 @@ func Run(ctx context.Context, db *sql.DB, name string, p Params) (*Result, error
 		}
 	}
 	return nil, fmt.Errorf("unknown metric %q", name)
+}
+
+// earliestDayForMetric resolves the first recorded day for a metric when range=all is requested.
+func earliestDayForMetric(ctx context.Context, db *sql.DB, name string, p Params) (string, error) {
+	queryMin := func(q string, args ...any) (string, error) {
+		var d sql.NullString
+		if err := db.QueryRowContext(ctx, q, args...).Scan(&d); err != nil {
+			return "", err
+		}
+		if d.Valid {
+			return d.String, nil
+		}
+		return "", nil
+	}
+	pickMin := func(candidates ...string) string {
+		best := ""
+		for _, c := range candidates {
+			if c != "" && (best == "" || c < best) {
+				best = c
+			}
+		}
+		return best
+	}
+	switch name {
+	case "revenue":
+		return queryMin(`SELECT MIN(local_date(signed_at)) FROM appstore_events
+			WHERE bundle_id = ? AND environment = ? AND revenue_sign != 0`, p.Bundle, appleEnv[p.Env])
+	case "funnel":
+		d1, err := queryMin(`SELECT MIN(day) FROM events
+			WHERE app = ? AND env = ? AND name IN ('paywall.shown', 'paywall.cta_tap', 'purchase.started', 'purchase.success')`, p.App, p.Env)
+		if err != nil {
+			return "", err
+		}
+		d2, err := queryMin(`SELECT MIN(local_date(a.signed_at)) FROM appstore_events a
+			JOIN v_attribution v ON v.notification_uuid = a.notification_uuid
+			JOIN purchase_attempts pa ON pa.id = v.attempt_id
+			WHERE pa.app = ? AND a.revenue_sign = 1 AND pa.env = ?`, p.App, p.Env)
+		if err != nil {
+			return "", err
+		}
+		return pickMin(d1, d2), nil
+	case "module_usage", "event_trend", "errors":
+		return queryMin(`SELECT MIN(day) FROM events WHERE app = ? AND env = ?`, p.App, p.Env)
+	case "overview":
+		d1, err := queryMin(`SELECT MIN(day) FROM daily_active WHERE app = ? AND env = ?`, p.App, p.Env)
+		if err != nil {
+			return "", err
+		}
+		d2, err := queryMin(`SELECT MIN(local_date(signed_at)) FROM appstore_events
+			WHERE bundle_id = ? AND environment = ? AND revenue_sign != 0`, p.Bundle, appleEnv[p.Env])
+		if err != nil {
+			return "", err
+		}
+		return pickMin(d1, d2), nil
+	case "store_funnel":
+		if p.arg("scope") == "all" {
+			return queryMin(`SELECT MIN(date) FROM asc_store_engagement`)
+		}
+		return queryMin(`SELECT MIN(date) FROM asc_store_engagement WHERE bundle_id = ?`, p.Bundle)
+	default:
+		return queryMin(`SELECT MIN(day) FROM daily_active WHERE app = ? AND env = ?`, p.App, p.Env)
+	}
 }
 
 // ---------- date helpers ----------
@@ -197,6 +282,36 @@ func queryTable(ctx context.Context, db *sql.DB, name, q string, args ...any) (T
 
 // ---------- metrics ----------
 
+// rollingActive computes trailing window-day distinct user counts for each day in [from, to].
+// byDay must cover [addDays(from, -(window-1)), to].
+func rollingActive(byDay map[string]map[string]bool, from, to string, window int) map[string]int {
+	counts := map[string]int{}
+	add := func(d string) {
+		for id := range byDay[d] {
+			counts[id]++
+		}
+	}
+	remove := func(d string) {
+		for id := range byDay[d] {
+			if counts[id] <= 1 {
+				delete(counts, id)
+			} else {
+				counts[id]--
+			}
+		}
+	}
+	for i := window - 1; i >= 1; i-- {
+		add(addDays(from, -i))
+	}
+	out := make(map[string]int)
+	for _, d := range dayRange(from, to) {
+		add(d)
+		out[d] = len(counts)
+		remove(addDays(d, -(window - 1)))
+	}
+	return out
+}
+
 func activeUsers(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 	users, err := userDays(ctx, db, p, addDays(p.From, -29), p.To)
 	if err != nil {
@@ -211,20 +326,13 @@ func activeUsers(ctx context.Context, db *sql.DB, p Params) ([]Table, error) {
 	for _, d := range fresh {
 		newByDay[d]++
 	}
-	union := func(end string, n int) int {
-		set := map[string]bool{}
-		for i := 0; i < n; i++ {
-			for id := range byDay[addDays(end, -i)] {
-				set[id] = true
-			}
-		}
-		return len(set)
-	}
+	wauByDay := rollingActive(byDay, p.From, p.To, 7)
+	mauByDay := rollingActive(byDay, p.From, p.To, 30)
 	t := Table{Name: "daily", Columns: []string{"day", "dau", "wau", "mau", "new_users", "stickiness_pct"}}
 	sumDAU, days := 0, 0
 	for _, d := range dayRange(p.From, p.To) {
-		dau, mau := len(byDay[d]), union(d, 30)
-		t.Rows = append(t.Rows, []any{d, dau, union(d, 7), mau, newByDay[d], pct(dau, mau)})
+		dau, mau := len(byDay[d]), mauByDay[d]
+		t.Rows = append(t.Rows, []any{d, dau, wauByDay[d], mau, newByDay[d], pct(dau, mau)})
 		sumDAU += dau
 		days++
 	}

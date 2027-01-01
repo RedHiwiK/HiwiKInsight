@@ -59,16 +59,17 @@ export const envOptions = (): { value: Env; label: string }[] => [
   { value: 'sandbox', label: 'TestFlight' },
   { value: 'xcode', label: t('开发', 'Dev') },
 ]
-export const rangeOptions = () => [
+export const rangeOptions = (includeAll = false) => [
   { value: '7', label: t('7 天', '7D') },
   { value: '28', label: t('28 天', '28D') },
   { value: '90', label: t('90 天', '90D') },
+  ...(includeAll ? [{ value: 'all', label: t('全部', 'All') }] : []),
 ]
 
 export interface Filters {
   app: string
   env: Env
-  /** 7 / 28 / 90, or custom */
+  /** 7 / 28 / 90 / all, or custom */
   range: string
   from: string
   to: string
@@ -82,7 +83,7 @@ export interface Filters {
 
 const keepKeys = ['app', 'env', 'range', 'from', 'to']
 
-export function useFilters(defaultRange = '28'): Filters {
+export function useFilters(defaultRange = '28', allowAll = true): Filters {
   const meta = useMeta()
   const [sp, setSp] = useSearchParams()
   const app = meta.apps.some((a) => a.key === sp.get('app')) ? sp.get('app')! : meta.apps[0]?.key ?? ''
@@ -91,9 +92,10 @@ export function useFilters(defaultRange = '28'): Filters {
   const customFrom = sp.get('from')
   const customTo = sp.get('to')
   const isCustom = !!(customFrom && customTo && /^\d{4}-\d{2}-\d{2}$/.test(customFrom) && /^\d{4}-\d{2}-\d{2}$/.test(customTo))
-  const range = isCustom ? 'custom' : rangeOptions().some((r) => r.value === sp.get('range')) ? sp.get('range')! : defaultRange
+  const range = isCustom ? 'custom' : rangeOptions(allowAll).some((r) => r.value === sp.get('range')) ? sp.get('range')! : defaultRange
   const to = isCustom ? customTo! : meta.today
-  const from = isCustom ? customFrom! : addDays(meta.today, -(Number(range) - 1))
+  const days = range === 'all' ? Number(defaultRange) : Number(range)
+  const from = isCustom ? customFrom! : addDays(meta.today, -(days - 1))
   const appMeta = meta.apps.find((a) => a.key === app) ?? meta.apps[0]
 
   const set = useCallback(
@@ -138,7 +140,12 @@ export function useFilters(defaultRange = '28'): Filters {
 /** Fetch a predefined metric; keeps the previous data while filters change to avoid flashing the whole page */
 export function useMetric(name: string, extra: Record<string, string | number | undefined> = {}, opts: { from?: string; to?: string; enabled?: boolean } = {}) {
   const f = useFilters()
-  const params = { app: f.app, env: f.env, from: opts.from ?? f.from, to: opts.to ?? f.to, ...extra }
+  const rangeParams = opts.from || opts.to
+    ? { from: opts.from ?? f.from, to: opts.to ?? f.to }
+    : f.range === 'all'
+    ? { range: 'all' }
+    : { from: f.from, to: f.to }
+  const params = { app: f.app, env: f.env, ...rangeParams, ...extra }
   return useQuery<MetricResult>({
     queryKey: ['metric', name, params],
     queryFn: () => api.metric(name, params),
@@ -153,7 +160,8 @@ export function useCli() {
   return (metric: string, extra: Record<string, string | undefined> = {}) => {
     const parts = [`insight metric ${metric}`, `--app ${f.app}`]
     if (f.env !== 'production') parts.push(`--env ${f.env}`)
-    parts.push(`--from ${f.from}`, `--to ${f.to}`)
+    if (f.range === 'all') parts.push('--range all')
+    else parts.push(`--from ${f.from}`, `--to ${f.to}`)
     for (const [k, v] of Object.entries(extra)) if (v) parts.push(`--${k} ${v}`)
     return parts.join(' ')
   }

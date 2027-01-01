@@ -141,6 +141,9 @@ export function TrendChart({
   const axisLabel = (i: 0 | 1, f: (v: number) => string) => (v: number) => (aligned && v < 0 && !aligned[i].hasNegative ? '' : f(v))
   const stackTops = new Map<string, number>()
   series.forEach((s, i) => s.stack && s.type === 'bar' && stackTops.set(s.stack, i))
+  const multiYear = xIsDay && x.length > 1 && /^\d{4}-/.test(x[0]) && /^\d{4}-/.test(x[x.length - 1]) && x[0].slice(0, 4) !== x[x.length - 1].slice(0, 4)
+  const isMonthly = x.length > 0 && /^\d{4}-\d{2}$/.test(x[0])
+  const axisYear = multiYear && (isMonthly ? x.length > 12 : x.length > 365)
   const option: EChartsCoreOption = {
     animationDuration: 300,
     grid: { left: 8, right: 8, top: showLegend ? 36 : 12, bottom: 4, containLabel: true },
@@ -152,7 +155,7 @@ export function TrendChart({
       trigger: 'axis',
       axisPointer: { type: 'line', lineStyle: { color: p['border-strong'] } },
       formatter: (items: { axisValue: string; seriesName: string; value: number | null; color: string; seriesIndex: number }[]) => {
-        const head = xFormat ? xFormat.tooltip(items[0].axisValue) : xIsDay ? fmtLongDay(items[0].axisValue) : items[0].axisValue
+        const head = xFormat ? xFormat.tooltip(items[0].axisValue) : xIsDay ? fmtLongDay(items[0].axisValue, multiYear) : items[0].axisValue
         const total = items.reduce((sum, it) => sum + (it.value ?? 0), 0)
         return `<div style="font-weight:600;margin-bottom:4px">${esc(head)}</div>` +
           items.map((it) => {
@@ -168,7 +171,7 @@ export function TrendChart({
       data: x,
       ...axisBase(p),
       splitLine: { show: false },
-      axisLabel: { ...axisBase(p).axisLabel, formatter: xFormat ? xFormat.axis : xIsDay ? fmtAxisDay : undefined, hideOverlap: true,
+      axisLabel: { ...axisBase(p).axisLabel, formatter: xFormat ? xFormat.axis : xIsDay ? (v: string) => fmtAxisDay(v, axisYear) : undefined, hideOverlap: true,
         ...(markEnd && { showMaxLabel: true }) },
     },
     yAxis: [
